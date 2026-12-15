@@ -1,7 +1,7 @@
 {
   "name": "encfold",
   "description": "Fold response encodings at build time; serve pre-compressed static sidecars with Accept-Encoding negotiation.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "type": "module",
   "author": {
