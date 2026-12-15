@@ -39,7 +39,7 @@ await server.register(encfoldFastifyPlugin, {
 });
 ```
 
-Peer: `fastify` (optional).
+Peers (install when using this subpath): `fastify`, `fastify-plugin`.
 
 ## Next.js wirer (`encfold/next`)
 

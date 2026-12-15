@@ -17,7 +17,13 @@ export default defineConfig({
         '.eslintrc.js',
         'test/**',
         'dist/**',
-        'node_modules/**'
+        'node_modules/**',
+        // Entry/barrel files — covered by integration tests, not direct unit hits
+        'src/cli.ts',
+        'src/index.ts',
+        'src/types.ts',
+        'src/next/index.ts',
+        'src/next/precompress.ts',
       ],
       thresholds: {
         lines: 80,

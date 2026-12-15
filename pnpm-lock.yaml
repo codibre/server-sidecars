@@ -225,14 +225,13 @@ importers:
         version: 4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(vite@8.4.3(@types/node@22.20.8)(yaml@2.9.1))
 
   libs/encfold:
-    dependencies:
-      fastify-plugin:
-        specifier: ^6.0.1
-        version: 6.0.1
     devDependencies:
       fastify:
         specifier: ^5.8.2
         version: 5.12.9
+      fastify-plugin:
+        specifier: ^6.0.1
+        version: 6.0.1
       prettier:
         specifier: ^3.3.3
         version: 3.10.3
