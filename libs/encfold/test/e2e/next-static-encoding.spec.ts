@@ -7,8 +7,12 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import {
+  copyDir,
+  expectEncfoldPostbuildOk,
+  sampleChunkSource,
+} from './helpers.js';
 import { nextEncfoldFastifyPlugin } from '../../src/next/fastify.js';
-import { precompressStaticAssets } from '../../src/precompress-static-assets.js';
 
 const fixtureSourceDir = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -18,11 +22,6 @@ const fixtureSourceDir = path.join(
 const basePath = '/demo-app';
 const chunkRel = 'chunks/entry.js';
 const staticUrl = `${basePath}/_next/static/${chunkRel}`;
-
-/** Compressible payload (evaluated at test runtime, not in the static fixture file). */
-const chunkSource = `/* encfold e2e */\nexport const sample = ${JSON.stringify(
-  'encfold-e2e-' + 'console.log(1);'.repeat(80) + 'x'.repeat(2048),
-)};\n`;
 
 interface HttpResult {
   status: number;
@@ -73,24 +72,7 @@ async function getAsset(
   });
 }
 
-async function copyDir(src: string, dest: string): Promise<void> {
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name === '.next') {
-      continue;
-    }
-    const from = path.join(src, entry.name);
-    const to = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      await copyDir(from, to);
-    } else {
-      await fs.copyFile(from, to);
-    }
-  }
-}
-
-describe('e2e: nextEncfoldFastifyPlugin (sample Next static)', () => {
+describe('e2e: encfold postbuild CLI + nextEncfoldFastifyPlugin', () => {
   let port: number;
   let app: ReturnType<typeof Fastify>;
   let appDir: string;
@@ -105,13 +87,10 @@ describe('e2e: nextEncfoldFastifyPlugin (sample Next static)', () => {
     });
 
     staticChunkPath = path.join(appDir, '.next/static', chunkRel);
-    await fs.writeFile(staticChunkPath, chunkSource, 'utf8');
-    originalBytes = Buffer.from(chunkSource, 'utf8');
+    await fs.writeFile(staticChunkPath, sampleChunkSource, 'utf8');
+    originalBytes = Buffer.from(sampleChunkSource, 'utf8');
 
-    await precompressStaticAssets({
-      distDir: path.join(appDir, '.next'),
-      threshold: 0,
-    });
+    expectEncfoldPostbuildOk(appDir);
 
     app = Fastify();
     await app.register(nextEncfoldFastifyPlugin, {
