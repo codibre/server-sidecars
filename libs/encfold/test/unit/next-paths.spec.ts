@@ -21,4 +21,11 @@ describe('resolveNextEncfoldPaths', () => {
       '/_next/static',
     );
   });
+
+  it('treats slash-only basePath as root', () => {
+    expect(
+      resolveNextEncfoldPaths({ appDir: '/app', basePath: '///' })
+        .staticUrlPrefix,
+    ).toBe('/_next/static');
+  });
 });
