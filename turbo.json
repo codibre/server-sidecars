@@ -1,0 +1,48 @@
+{
+  "$schema": "https://turborepo.org/schema.json",
+  "envMode": "loose",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "dependsOn": ["build"]
+    },
+    "test:coverage": {
+      "dependsOn": ["build"]
+    },
+    "lint": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:staged": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:fix": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:format": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:format:fix": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:style": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "lint:style:fix": {
+      "dependsOn": ["//#config-loom"]
+    },
+    "//#config-loom": {
+      "inputs": ["config-loom.yaml", "pnpm-workspace.yaml"],
+      "outputs": [
+        "libs/**/eslint.config.mjs",
+        "libs/**/tsconfig.build.json",
+        "libs/**/tsconfig.json",
+        "libs/**/vitest.config.mts",
+        "libs/**/.release-it.js"
+      ],
+      "cache": true
+    }
+  }
+}

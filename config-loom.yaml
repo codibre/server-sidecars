@@ -1,0 +1,52 @@
+files:
+  tsconfig.json:
+    format: jsonc
+    arrays: replace
+    default: |
+      {
+        "compilerOptions": {
+          "rootDir": ".",
+          "outDir": "./dist",
+          "allowJs": true
+        },
+        "include": ["./src", "./test"],
+        "extends": "../../tsconfig.base.json"
+      }
+  tsconfig.build.json:
+    format: json
+    arrays: replace
+    default: |
+      {
+        "extends": "./tsconfig.json",
+        "compilerOptions": {
+          "rootDir": "./src",
+          "sourceMap": false
+        },
+        "include": ["./src"]
+      }
+  eslint.config.mjs:
+    format: ts
+    arrays: replace
+    default: |
+      import rules from '../../eslint.config.mjs';
+
+      /** @type {import('eslint').ESLint} **/
+      export default rules;
+  vitest.config.mts:
+    format: ts
+    arrays: replace
+    default: |
+      export { default } from '../../vitest.config.mts';
+  jest.config.js:
+    format: ts
+    arrays: replace
+    default: |
+      throw new Error('jest is not configured in this monorepo; use vitest');
+    exclude: .*
+  .release-it.js:
+    format: ts
+    arrays: replace
+    default: |
+      const baseConfig = require('../../.release-it.base.js');
+
+      module.exports = baseConfig;

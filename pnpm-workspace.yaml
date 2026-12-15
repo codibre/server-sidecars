@@ -1,0 +1,18 @@
+packages:
+  - 'libs/**'
+
+minimumReleaseAgeExclude:
+  - config-loom@0.10.0
+
+overrides:
+  typescript: 5.6.2
+
+publicHoistPattern:
+  - '@types/node'
+  - 'eslint'
+  - '@typescript-eslint/*'
+  - '@stylistic/eslint-plugin'
+  - 'eslint-plugin-unused-imports'
+  - 'globals'
+  - 'vitest'
+  - '@vitest/coverage-v8'

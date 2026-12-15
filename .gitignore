@@ -1,0 +1,12 @@
+node_modules
+.turbo
+coverage
+dist
+*.log
+.DS_Store
+libs/**/eslint.config.mjs
+libs/**/tsconfig.build.json
+libs/**/tsconfig.json
+libs/**/vitest.config.mjs
+libs/**/vitest.config.mts
+libs/**/.release-it.js

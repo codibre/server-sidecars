@@ -1,0 +1,79 @@
+{
+  "name": "encfold",
+  "description": "Pre-compress Next.js static assets at build time and serve brotli, zstd, and gzip sidecars from your custom server.",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "author": {
+    "name": "Thiago O Santos <tos.oliveira@gmail.com>"
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./fastify": {
+      "import": "./dist/fastify-plugin.js",
+      "types": "./dist/fastify-plugin.d.ts"
+    },
+    "./cli": {
+      "import": "./dist/cli.js",
+      "types": "./dist/cli.d.ts"
+    }
+  },
+  "bin": {
+    "encfold": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "lint": "pnpm run lint:format && pnpm run lint:style",
+    "lint:fix": "pnpm run lint:format:fix && pnpm run lint:style:fix",
+    "lint:staged": "lint-staged -c ../../.lintstagedrc",
+    "lint:format": "prettier --check '{src,test}/**/*.ts'",
+    "lint:format:fix": "prettier --write '{src,test}/**/*.ts'",
+    "lint:style": "eslint '**/*.ts'",
+    "lint:style:fix": "eslint '**/*.ts' --fix"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/codibre/next-js-utils",
+    "directory": "libs/encfold"
+  },
+  "homepage": "https://github.com/codibre/next-js-utils/tree/master/libs/encfold",
+  "bugs": {
+    "url": "https://github.com/codibre/next-js-utils/issues"
+  },
+  "keywords": [
+    "nextjs",
+    "next.js",
+    "compression",
+    "brotli",
+    "zstd",
+    "gzip",
+    "static",
+    "precompress",
+    "fastify",
+    "sidecar"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "fastify": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "fastify": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "fastify": "^5.8.2",
+    "prettier": "^3.3.3"
+  }
+}
