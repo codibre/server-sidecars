@@ -1,23 +1,27 @@
 import fs from 'node:fs';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { createReadStream } from 'node:fs';
 
 import type { FastifyPluginAsync } from 'fastify';
+import fp from 'fastify-plugin';
 
-import { getContentEncodingHeader, pickPrecompressedVariant } from './accept-encoding.js';
+import {
+  getContentEncodingHeader,
+  pickPrecompressedVariant,
+} from './accept-encoding.js';
 import { PRECOMPRESSED_EXTENSIONS, STATIC_SIDECAR_ORDER } from './constants.js';
 import type { CompressionAlgorithm } from './types.js';
 
 export interface EncfoldFastifyOptions {
-  /** Next.js app directory (contains `.next`). */
-  appDir: string;
-  /** URL prefix for static chunks (default `/_next/static`). */
-  staticUrlPrefix?: string;
-  /** Filesystem path under `appDir` (default `.next/static`). */
-  staticRoot?: string;
+  /** Absolute path to the directory that contains compressible static files on disk. */
+  staticRoot: string;
+  /** URL prefix for those assets (e.g. `/assets` or `/my-app/_next/static`). */
+  staticUrlPrefix: string;
   algorithms?: CompressionAlgorithm[];
 }
+
+const HTTP_STATUS_OK = 200;
 
 const sidecarCache = new Map<string, boolean>();
 
@@ -51,15 +55,13 @@ function contentTypeFor(filePath: string): string {
   }
 }
 
-export const encfoldFastifyPlugin: FastifyPluginAsync<EncfoldFastifyOptions> = async (
-  fastify,
-  options,
-) => {
-  const staticUrlPrefix = options.staticUrlPrefix ?? '/_next/static';
-  const staticRoot = path.resolve(
-    options.appDir,
-    options.staticRoot ?? path.join('.next', 'static'),
-  );
+const encfoldFastifyPluginImpl: FastifyPluginAsync<
+  EncfoldFastifyOptions
+> = async (fastify, options) => {
+  const staticUrlPrefix = options.staticUrlPrefix.endsWith('/')
+    ? options.staticUrlPrefix.slice(0, -1)
+    : options.staticUrlPrefix;
+  const staticRoot = path.resolve(options.staticRoot);
   const algorithms = options.algorithms ?? STATIC_SIDECAR_ORDER;
 
   fastify.addHook('onRequest', async (request, reply) => {
@@ -78,7 +80,10 @@ export const encfoldFastifyPlugin: FastifyPluginAsync<EncfoldFastifyOptions> = a
     }
 
     const absoluteOriginal = path.join(staticRoot, relativePath);
-    if (!fs.existsSync(absoluteOriginal) || !fs.statSync(absoluteOriginal).isFile()) {
+    if (
+      !fs.existsSync(absoluteOriginal) ||
+      !fs.statSync(absoluteOriginal).isFile()
+    ) {
       return;
     }
 
@@ -100,13 +105,18 @@ export const encfoldFastifyPlugin: FastifyPluginAsync<EncfoldFastifyOptions> = a
     const sidecarPath = absoluteOriginal + PRECOMPRESSED_EXTENSIONS[variant];
     const contentType = contentTypeFor(absoluteOriginal);
 
-    reply.header('Content-Type', contentType);
-    reply.header('Content-Encoding', getContentEncodingHeader(variant));
-    reply.header('Vary', 'Accept-Encoding');
-
     reply.hijack();
+    reply.raw.writeHead(HTTP_STATUS_OK, {
+      'Content-Type': contentType,
+      'Content-Encoding': getContentEncodingHeader(variant),
+      Vary: 'Accept-Encoding',
+    });
     await pipeline(createReadStream(sidecarPath), reply.raw);
   });
 };
+
+export const encfoldFastifyPlugin = fp(encfoldFastifyPluginImpl, {
+  name: 'encfold-fastify-plugin',
+});
 
 export default encfoldFastifyPlugin;

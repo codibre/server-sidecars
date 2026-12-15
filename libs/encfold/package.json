@@ -1,6 +1,6 @@
 {
   "name": "encfold",
-  "description": "Pre-compress Next.js static assets at build time and serve brotli, zstd, and gzip sidecars from your custom server.",
+  "description": "Fold response encodings at build time; serve pre-compressed static sidecars with Accept-Encoding negotiation.",
   "version": "0.1.0",
   "private": false,
   "type": "module",
@@ -10,7 +10,11 @@
   "engines": {
     "node": ">=22.15"
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -21,6 +25,10 @@
     "./fastify": {
       "import": "./dist/fastify-plugin.js",
       "types": "./dist/fastify-plugin.d.ts"
+    },
+    "./next": {
+      "import": "./dist/next/index.js",
+      "types": "./dist/next/index.d.ts"
     },
     "./cli": {
       "import": "./dist/cli.js",
@@ -44,26 +52,28 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/codibre/next-js-utils",
+    "url": "https://github.com/codibre/server-sidecars",
     "directory": "libs/encfold"
   },
-  "homepage": "https://github.com/codibre/next-js-utils/tree/master/libs/encfold",
+  "homepage": "https://github.com/codibre/server-sidecars/tree/main/libs/encfold",
   "bugs": {
-    "url": "https://github.com/codibre/next-js-utils/issues"
+    "url": "https://github.com/codibre/server-sidecars/issues"
   },
   "keywords": [
-    "nextjs",
-    "next.js",
     "compression",
     "brotli",
     "zstd",
     "gzip",
     "static",
     "precompress",
-    "fastify",
-    "sidecar"
+    "sidecar",
+    "accept-encoding",
+    "fastify"
   ],
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "peerDependencies": {
     "fastify": ">=4.0.0"
   },
@@ -75,5 +85,8 @@
   "devDependencies": {
     "fastify": "^5.8.2",
     "prettier": "^3.3.3"
+  },
+  "dependencies": {
+    "fastify-plugin": "^6.0.1"
   }
 }

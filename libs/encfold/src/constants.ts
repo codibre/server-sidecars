@@ -15,7 +15,17 @@ export const PRECOMPRESSED_EXTENSIONS: Record<CompressionAlgorithm, string> = {
 };
 
 /** Static assets: prefer ratio at build time (brotli first). */
-export const STATIC_SIDECAR_ORDER: CompressionAlgorithm[] = ['brotli', 'zstd', 'gzip'];
+export const STATIC_SIDECAR_ORDER: CompressionAlgorithm[] = [
+  'brotli',
+  'zstd',
+  'gzip',
+];
+
+export const DEFAULT_PRECOMPRESS_THRESHOLD_BYTES = 1024;
+export const DEFAULT_PRECOMPRESS_CONCURRENCY = 8;
+export const DEFAULT_GZIP_LEVEL = 6;
+export const DEFAULT_BROTLI_QUALITY = 11;
+export const DEFAULT_ZSTD_LEVEL = 3;
 
 const PRECOMPRESSIBLE = new Set([
   '.js',

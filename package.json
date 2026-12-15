@@ -1,7 +1,7 @@
 {
-  "name": "@codibre/next-js-utils-monorepo",
+  "name": "@codibre/server-sidecars-monorepo",
   "version": "0.0.0",
-  "description": "Monorepo for open-source Next.js utilities by Codibre",
+  "description": "Monorepo for server-sidecar utilities (pre-compressed static assets, Accept-Encoding negotiation)",
   "private": true,
   "scripts": {
     "build": "turbo build",
@@ -14,7 +14,7 @@
     "postinstall": "node ./node_modules/config-loom/dist/cli.js sync || echo config-loom skipped",
     "config-loom": "config-loom sync"
   },
-  "keywords": ["monorepo", "pnpm", "turbo", "nextjs"],
+  "keywords": ["monorepo", "pnpm", "turbo", "compression", "sidecar", "encfold"],
   "engines": {
     "node": ">=22.15"
   },

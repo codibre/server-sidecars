@@ -1,4 +1,7 @@
-import { CONTENT_ENCODING_NAMES, PRECOMPRESSED_EXTENSIONS } from './constants.js';
+import {
+  CONTENT_ENCODING_NAMES,
+  PRECOMPRESSED_EXTENSIONS,
+} from './constants.js';
 import type { CompressionAlgorithm } from './types.js';
 
 interface EncodingCandidate {
@@ -9,7 +12,9 @@ interface EncodingCandidate {
 /**
  * Parse `Accept-Encoding` with RFC 9110 quality values (`q=0` rejects).
  */
-export function parseAcceptEncoding(header: string | undefined): EncodingCandidate[] {
+export function parseAcceptEncoding(
+  header: string | undefined,
+): EncodingCandidate[] {
   if (!header?.trim()) {
     return [];
   }
@@ -74,7 +79,11 @@ export function negotiateEncodingOrder(
       continue;
     }
     const algorithm = tokenToAlgorithm(token);
-    if (algorithm && offeredSet.has(algorithm) && !ordered.includes(algorithm)) {
+    if (
+      algorithm &&
+      offeredSet.has(algorithm) &&
+      !ordered.includes(algorithm)
+    ) {
       ordered.push(algorithm);
     }
   }
@@ -88,7 +97,10 @@ export function pickPrecompressedVariant(
   sidecarExists: (path: string) => boolean,
   sidecarOrder: CompressionAlgorithm[],
 ): CompressionAlgorithm | null {
-  for (const algorithm of negotiateEncodingOrder(acceptEncodingHeader, sidecarOrder)) {
+  for (const algorithm of negotiateEncodingOrder(
+    acceptEncodingHeader,
+    sidecarOrder,
+  )) {
     if (sidecarExists(absoluteFilePath + PRECOMPRESSED_EXTENSIONS[algorithm])) {
       return algorithm;
     }
@@ -96,6 +108,8 @@ export function pickPrecompressedVariant(
   return null;
 }
 
-export function getContentEncodingHeader(algorithm: CompressionAlgorithm): string {
+export function getContentEncodingHeader(
+  algorithm: CompressionAlgorithm,
+): string {
   return CONTENT_ENCODING_NAMES[algorithm];
 }

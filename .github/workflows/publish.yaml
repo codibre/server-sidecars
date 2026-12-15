@@ -2,7 +2,7 @@ name: Publish Libraries
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -17,7 +17,7 @@ on:
 # Only the most recently merged change should publish. Runs are SERIALIZED —
 # cancel-in-progress stays false so a run that already started publishing is
 # never killed mid-flight — and every older run skips itself in `decide` once
-# a newer commit lands on master. The newest run builds master's tip, so one
+# a newer commit lands on main. The newest run builds main's tip, so one
 # release covers all the merged PRs with a single changelog.
 concurrency:
   group: publish-${{ github.ref }}
@@ -166,10 +166,10 @@ jobs:
             configure_npmrc "$OIDC_TOKEN"
             OLD_VERSION=$(node -p "require('${pkg_dir}/package.json').version")
 
-            # master accepts changes through pull requests, so release-it must
+            # main accepts changes through pull requests, so release-it must
             # NOT push: it bumps, writes CHANGELOG.md, runs the publish hook
             # (npm --provenance, or cargo for the rs bridge), then commits and
-            # tags LOCALLY; commit+tag reach master through a release PR
+            # tags LOCALLY; commit+tag reach main through a release PR
             # below. The PR title carries [skip ci], so merging triggers no
             # further run. The old `|| true` + regex guess turned real publish
             # failures into a green "Successfully published" — failures now
@@ -205,13 +205,13 @@ jobs:
 
             git push origin "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}"
 
-            PR_URL=$(gh pr create --base master --head "$BRANCH" \
+            PR_URL=$(gh pr create --base main --head "$BRANCH" \
               --title "chore(${pkg_name}): release v${NEW_VERSION} [skip ci]" \
-              --body "Automated release from the publish workflow (run commit \`${GITHUB_SHA}\`). The version was published by this run; merging lands the version bump and changelog on master.")
+              --body "Automated release from the publish workflow (run commit \`${GITHUB_SHA}\`). The version was published by this run; merging lands the version bump and changelog on main.")
             PR_NUM=${PR_URL##*/}
             # --admin: this branch was pushed by the workflow's own token, so
             # GitHub never starts CI on the release PR — a REQUIRED status
-            # check on master would block the merge forever. The content was
+            # check on main would block the merge forever. The content was
             # validated by the run that produced it (same tree as the merged
             # feature PR plus the version bump), so merge through the rule.
             gh pr merge "$PR_NUM" --merge --admin

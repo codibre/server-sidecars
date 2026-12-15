@@ -2,56 +2,67 @@
 
 **Fold encodings at build time. Unfold the right one per request.**
 
-Pre-compress Next.js `/_next/static` assets into **brotli**, **zstd**, and **gzip** sidecars, then serve them from your **custom server** (Fastify plugin included). Works without waiting for built-in Next.js support.
+Framework-agnostic utilities for **pre-compressed static sidecars** (brotli, zstd, gzip) and optional **Fastify** serving. Next.js (and other stacks) connect via **wirer** subpaths — not via the main export.
 
-Inspired by the [multi-encoding compress proposal](https://github.com/vercel/next.js/pull/102407) for Next.js — implemented as a standalone library.
+Inspired by the [multi-encoding compress proposal](https://github.com/vercel/next.js/pull/102407) for Next.js.
 
 ## Install
 
 ```bash
 pnpm add encfold
-# optional, for the Fastify integration
-pnpm add fastify
 ```
 
 **Node.js ≥ 22.15** (zstd in `zlib`).
 
-## Build step
+## Core API (`encfold`)
 
-After `next build`:
+```ts
+import { precompressStaticAssets } from 'encfold';
+
+await precompressStaticAssets({
+  distDir: '/path/to/output', // must contain `static/`
+});
+```
+
+Negotiation helpers (`negotiateEncodingOrder`, `pickPrecompressedVariant`, …) are exported from the same entry.
+
+## Fastify (`encfold/fastify`)
+
+Generic static sidecar serving — you pass explicit paths (no framework defaults):
+
+```ts
+import { encfoldFastifyPlugin } from 'encfold/fastify';
+
+await server.register(encfoldFastifyPlugin, {
+  staticRoot: '/abs/path/to/static',
+  staticUrlPrefix: '/assets',
+});
+```
+
+Peer: `fastify` (optional).
+
+## Next.js wirer (`encfold/next`)
+
+No `next` dependency at runtime; consumers already have Next installed.
+
+```ts
+import { precompressNextStaticAssets, nextEncfoldFastifyPlugin } from 'encfold/next';
+
+await precompressNextStaticAssets({ appDir: process.cwd(), basePath: '/gestor' });
+
+await server.register(nextEncfoldFastifyPlugin, {
+  appDir: process.cwd(),
+  basePath: '/gestor',
+});
+```
+
+CLI after `next build` (defaults `--dist-dir` to `.next`):
 
 ```bash
 npx encfold --dist-dir .next
 ```
 
-Or from code:
-
-```ts
-import { precompressStaticAssets } from 'encfold';
-
-await precompressStaticAssets({ distDir: '.next' });
-```
-
-Set `compress: false` in `next.config.js` so only your server compresses dynamic responses.
-
-## Fastify
-
-```ts
-import Fastify from 'fastify';
-import compress from '@fastify/compress';
-import next from 'next';
-import { encfoldFastifyPlugin } from 'encfold/fastify';
-
-const app = next({ dev: false });
-await app.prepare();
-const server = Fastify();
-await server.register(encfoldFastifyPlugin, { appDir: process.cwd() });
-await server.register(compress, { encodings: ['zstd', 'br', 'gzip'] });
-server.all('*', (req, reply) => app.getRequestHandler()(req.raw, reply.raw));
-await server.listen({ port: 3000, host: '0.0.0.0' });
-```
-
-Register **encfold before** `@fastify/compress` so hashed static files are served from disk sidecars; dynamic HTML/API still goes through compress.
+Use `compress: false` in `next.config.js` when dynamic compression is handled by your custom server (e.g. `@fastify/compress`).
 
 ## License
 

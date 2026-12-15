@@ -9,7 +9,11 @@ import { precompressStaticAssets } from '../../src/precompress-static-assets.js'
 const tempDirs: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+  await Promise.all(
+    tempDirs
+      .splice(0)
+      .map((dir) => fs.rm(dir, { recursive: true, force: true })),
+  );
 });
 
 async function makeFixture(): Promise<string> {
@@ -35,8 +39,14 @@ describe('precompressStaticAssets', () => {
     expect(result.sidecars).toBeGreaterThanOrEqual(1);
 
     const base = path.join(distDir, 'static', 'chunks', 'app.js');
-    const hasGz = await fs.stat(`${base}.gz`).then(() => true).catch(() => false);
-    const hasBr = await fs.stat(`${base}.br`).then(() => true).catch(() => false);
+    const hasGz = await fs
+      .stat(`${base}.gz`)
+      .then(() => true)
+      .catch(() => false);
+    const hasBr = await fs
+      .stat(`${base}.br`)
+      .then(() => true)
+      .catch(() => false);
     expect(hasGz || hasBr).toBe(true);
   });
 });

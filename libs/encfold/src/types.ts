@@ -1,7 +1,7 @@
 export type CompressionAlgorithm = 'gzip' | 'brotli' | 'zstd';
 
 export interface PrecompressOptions {
-  /** Absolute or relative path to the `.next` output directory. */
+  /** Build output directory that contains a `static/` folder (e.g. `.next` for Next.js). */
   distDir: string;
   /** Algorithms to emit sidecars for (static preference: brotli → zstd → gzip). */
   algorithms?: CompressionAlgorithm[];

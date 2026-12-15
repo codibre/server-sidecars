@@ -1,6 +1,9 @@
 packages:
   - 'libs/**'
 
+allowBuilds:
+  unrs-resolver: true
+
 minimumReleaseAgeExclude:
   - config-loom@0.10.0
 
