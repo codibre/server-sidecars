@@ -98,20 +98,22 @@ const encfoldFastifyPluginImpl: FastifyPluginAsync<
       algorithms,
     );
 
-    if (!variant) {
-      return;
+    const contentType = contentTypeFor(absoluteOriginal);
+    const fileToServe = variant
+      ? absoluteOriginal + PRECOMPRESSED_EXTENSIONS[variant]
+      : absoluteOriginal;
+
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      Vary: 'Accept-Encoding',
+    };
+    if (variant) {
+      headers['Content-Encoding'] = getContentEncodingHeader(variant);
     }
 
-    const sidecarPath = absoluteOriginal + PRECOMPRESSED_EXTENSIONS[variant];
-    const contentType = contentTypeFor(absoluteOriginal);
-
     reply.hijack();
-    reply.raw.writeHead(HTTP_STATUS_OK, {
-      'Content-Type': contentType,
-      'Content-Encoding': getContentEncodingHeader(variant),
-      Vary: 'Accept-Encoding',
-    });
-    await pipeline(createReadStream(sidecarPath), reply.raw);
+    reply.raw.writeHead(HTTP_STATUS_OK, headers);
+    await pipeline(createReadStream(fileToServe), reply.raw);
   });
 };
 

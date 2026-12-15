@@ -75,18 +75,20 @@
     "access": "public"
   },
   "peerDependencies": {
-    "fastify": ">=4.0.0"
+    "fastify": ">=4.0.0",
+    "fastify-plugin": ">=4.0.0"
   },
   "peerDependenciesMeta": {
     "fastify": {
+      "optional": true
+    },
+    "fastify-plugin": {
       "optional": true
     }
   },
   "devDependencies": {
     "fastify": "^5.8.2",
+    "fastify-plugin": "^6.0.1",
     "prettier": "^3.3.3"
-  },
-  "dependencies": {
-    "fastify-plugin": "^6.0.1"
   }
 }
