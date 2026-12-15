@@ -5,39 +5,99 @@ import { fileURLToPath } from 'node:url';
 
 import { expect } from 'vitest';
 
-const packageRoot = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../..',
-);
+const e2eDir = path.dirname(fileURLToPath(import.meta.url));
+
+export const miniNextAppDir = path.join(e2eDir, 'mini-next-app');
+
+const packageRoot = path.resolve(e2eDir, '../..');
 
 export const encfoldCliPath = path.join(packageRoot, 'dist/cli.js');
 
-/** Compressible payload (evaluated at test runtime). */
-export const sampleChunkSource = `/* encfold e2e */\nexport const sample = ${JSON.stringify(
-  'encfold-e2e-' + 'console.log(1);'.repeat(80) + 'x'.repeat(2048),
-)};\n`;
+export const miniNextBasePath = '/demo-app';
 
-export async function copyDir(src: string, dest: string): Promise<void> {
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name === '.next') {
-      continue;
-    }
-    const from = path.join(src, entry.name);
-    const to = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      await copyDir(from, to);
-    } else {
-      await fs.copyFile(from, to);
-    }
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+function runInMiniApp(args: string[], timeoutMs = 300_000): CliRunResult {
+  const result = spawnSync('npm', args, {
+    cwd: miniNextAppDir,
+    encoding: 'utf8',
+    env: { ...process.env, NODE_ENV: 'production' },
+    timeout: timeoutMs,
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+  };
 }
 
 export interface CliRunResult {
   status: number | null;
   stdout: string;
   stderr: string;
+}
+
+/** Install npm deps in the isolated mini Next app (not the pnpm workspace). */
+export async function ensureMiniNextDeps(): Promise<void> {
+  if (await pathExists(path.join(miniNextAppDir, 'node_modules'))) {
+    return;
+  }
+  const hasLock = await pathExists(
+    path.join(miniNextAppDir, 'package-lock.json'),
+  );
+  const run = runInMiniApp(
+    hasLock
+      ? ['ci', '--no-fund', '--no-audit']
+      : ['install', '--no-fund', '--no-audit'],
+    600_000,
+  );
+  expect(run.status, run.stderr || run.stdout).toBe(0);
+}
+
+/**
+ * Run a real `next build` + npm `postbuild` (`encfold postbuild`) in mini-next-app.
+ */
+export async function buildMiniNextApp(): Promise<void> {
+  await ensureMiniNextDeps();
+  await fs.rm(path.join(miniNextAppDir, '.next'), {
+    recursive: true,
+    force: true,
+  });
+  const run = runInMiniApp(['run', 'build'], 600_000);
+  expect(run.status, run.stderr || run.stdout).toBe(0);
+}
+
+export async function pickLargestStaticChunk(
+  appDir: string,
+): Promise<{ relFromStatic: string; absolutePath: string }> {
+  const chunksDir = path.join(appDir, '.next/static/chunks');
+  const names = await fs.readdir(chunksDir);
+  let bestName: string | undefined;
+  let bestSize = 0;
+  for (const name of names) {
+    if (!name.endsWith('.js') || name.endsWith('.js.map')) {
+      continue;
+    }
+    const stat = await fs.stat(path.join(chunksDir, name));
+    if (stat.size > bestSize) {
+      bestSize = stat.size;
+      bestName = name;
+    }
+  }
+  if (!bestName) {
+    throw new Error(`No .js chunks under ${chunksDir}`);
+  }
+  return {
+    relFromStatic: `chunks/${bestName}`,
+    absolutePath: path.join(chunksDir, bestName),
+  };
 }
 
 export function runEncfoldCli(cwd: string, args: string[]): CliRunResult {

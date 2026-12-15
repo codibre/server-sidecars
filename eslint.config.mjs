@@ -11,6 +11,7 @@ export default [
     {
         files: ['**/*.ts'],
         ignores: [
+            '**/test/e2e/mini-next-app/**',
             '**/dist/**/*',
             '**/lib/**/*',
             '**/build/**/*',

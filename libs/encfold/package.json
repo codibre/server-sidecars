@@ -45,8 +45,8 @@
     "lint": "pnpm run lint:format && pnpm run lint:style",
     "lint:fix": "pnpm run lint:format:fix && pnpm run lint:style:fix",
     "lint:staged": "lint-staged -c ../../.lintstagedrc",
-    "lint:format": "prettier --check '{src,test}/**/*.ts'",
-    "lint:format:fix": "prettier --write '{src,test}/**/*.ts'",
+    "lint:format": "prettier --check '{src,test}/**/*.{ts,tsx}' --ignore-path .prettierignore",
+    "lint:format:fix": "prettier --write '{src,test}/**/*.{ts,tsx}' --ignore-path .prettierignore",
     "lint:style": "eslint '**/*.ts'",
     "lint:style:fix": "eslint '**/*.ts' --fix"
   },

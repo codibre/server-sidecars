@@ -1,0 +1,22 @@
+{
+  "name": "encfold-e2e-mini-next",
+  "private": true,
+  "type": "module",
+  "description": "Minimal Next app for encfold e2e (not part of the pnpm workspace).",
+  "scripts": {
+    "build": "next build",
+    "postbuild": "encfold postbuild --threshold 0"
+  },
+  "dependencies": {
+    "next": "15.5.9",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.29",
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "encfold": "file:../../..",
+    "typescript": "5.6.2"
+  }
+}

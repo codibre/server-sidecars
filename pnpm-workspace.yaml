@@ -1,5 +1,7 @@
 packages:
   - 'libs/**'
+  # E2E fixture only — has its own package.json and npm install (not a workspace package)
+  - '!libs/encfold/test/e2e/mini-next-app'
 
 allowBuilds:
   unrs-resolver: true

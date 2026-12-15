@@ -132,6 +132,10 @@ await server.register(encfoldFastifyPlugin, {
 });
 ```
 
+## Testing (e2e)
+
+The package e2e suite includes **`test/e2e/mini-next-app`**: a real minimal Next.js app (own `package.json`, **excluded** from the monorepo pnpm workspace). Tests run `npm ci`, `npm run build` (`next build` + `postbuild` → `encfold postbuild`), then HTTP checks via `nextEncfoldFastifyPlugin`.
+
 ## License
 
 MIT
