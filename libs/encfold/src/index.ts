@@ -15,6 +15,11 @@ export {
   precompressStaticAssets,
 } from './precompress-static-assets.js';
 export {
+  createBufferedCompressionHandler,
+  type BufferedCompressionOptions,
+  type CompressionNextFunction,
+} from './dynamic-compression.js';
+export {
   createStaticSidecarHandler,
   type SidecarNextFunction,
 } from './sidecar-handler.js';
