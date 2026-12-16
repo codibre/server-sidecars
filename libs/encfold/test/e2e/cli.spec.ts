@@ -56,6 +56,7 @@ describe('e2e: encfold CLI', () => {
     const run = runEncfoldCli(process.cwd(), ['--help']);
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('encfold postbuild');
+    expect(run.stdout).toContain('--no-prune');
   });
 
   it('exits 1 when .next/static has no compressible files (Next postbuild contract)', async () => {
@@ -133,6 +134,32 @@ describe('e2e: encfold CLI', () => {
       // sidecar extensions are never treated as inputs
       expect(second.stdout).toMatch(/encfold: 1 files →/);
       expect((await fs.readFile(chunk + '.br')).equals(before)).toBe(true);
+    });
+
+    it('--no-prune keeps sidecars the default prune rule would drop', async () => {
+      // The default (pruning) already keeps every sidecar that beats the
+      // gzip baseline; --no-prune is the opt-out that restores the old
+      // "emit everything that beats raw" behavior. Behavioral proof of the
+      // prune rule itself lives in the unit specs (crafted brotli-q0
+      // fixture) and the real-Next e2e (prune invariant + serving matrix).
+      const appDir = await makeAppDir();
+      const chunk = await writeChunk(appDir, 'main.js', chunkSource('main'));
+
+      const run = runEncfoldCli(appDir, ['postbuild', '--no-prune']);
+      expect(run.status, run.stderr || run.stdout).toBe(0);
+      expect(run.stdout).toMatch(/encfold: 1 files →/);
+      for (const ext of ['.br', '.gz', '.zst']) {
+        expect(await sidecarExists(chunk, ext), ext).toBe(true);
+      }
+
+      // The flag also parses on the precompress command.
+      const run2 = runEncfoldCli(appDir, [
+        'precompress',
+        '--dist-dir',
+        path.join(appDir, '.next'),
+        '--no-prune',
+      ]);
+      expect(run2.status, run2.stderr || run2.stdout).toBe(0);
     });
   });
 

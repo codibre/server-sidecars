@@ -37,6 +37,9 @@ Options:
   --dist-dir <path>   Build output containing static/ (default: .next for postbuild, .next for bare flags)
   --threshold <n>     Skip files smaller than n bytes (default: 1024)
   --allow-empty       Do not fail when no files match (postbuild fails by default)
+  --no-prune          Keep .br/.zst sidecars even when they are worse than .gz
+                      (default: prune them — the runtime serves the first
+                      accepted sidecar that exists, so a worse one costs bytes)
   --dir <path>        (next-start) Next.js app directory (default: cwd)
   --base-path <path>  (next-start) Override basePath (default: read from .next build output)
   --port <n>          (next-start) Port (default: $PORT or 3000)
@@ -71,6 +74,7 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
   let distDir: string | undefined;
   let failOnEmpty: boolean | undefined;
   let threshold: number | undefined;
+  let pruneWorseThanGzip: boolean | undefined;
   let dir: string | undefined;
   let basePath: string | undefined;
   let port: number | undefined;
@@ -88,6 +92,10 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
     }
     if (arg === '--allow-empty') {
       failOnEmpty = false;
+      continue;
+    }
+    if (arg === '--no-prune') {
+      pruneWorseThanGzip = false;
       continue;
     }
     if (arg === '--dist-dir' || arg === '--distDir') {
@@ -174,6 +182,7 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
     failOnEmpty: resolvedFailOnEmpty,
     precompress: {
       ...(threshold !== undefined ? { threshold } : {}),
+      ...(pruneWorseThanGzip !== undefined ? { pruneWorseThanGzip } : {}),
     },
     ...(command === 'next-start'
       ? {

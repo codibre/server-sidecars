@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -48,5 +50,139 @@ describe('precompressStaticAssets', () => {
       .then(() => true)
       .catch(() => false);
     expect(hasGz || hasBr).toBe(true);
+  });
+});
+
+function exists(file: string): Promise<boolean> {
+  return fs.stat(file).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Deterministic high-entropy bytes (sha256 counter chain — incompressible
+ * by construction, stable across runs).
+ */
+function highEntropyBuffer(len: number): Buffer {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let counter = 0;
+  while (total < len) {
+    const digest = crypto
+      .createHash('sha256')
+      .update(`encfold-prune-fixture-${counter++}`)
+      .digest();
+    chunks.push(digest);
+    total += digest.length;
+  }
+  return Buffer.concat(chunks).subarray(0, len);
+}
+
+function chunkPath(distDir: string): string {
+  return path.join(distDir, 'static', 'chunks', 'app.js');
+}
+
+describe('precompressStaticAssets — zstd compression level (issue #6)', () => {
+  it('honors zstdLevel: different levels produce different output', async () => {
+    // Node's one-shot zstd API ignores a top-level `{ level }` and silently
+    // compresses at the built-in default. Pre-fix, both runs below emitted
+    // byte-identical default-level frames; with params +
+    // ZSTD_c_compressionLevel they must differ.
+    const dirLow = await makeFixture();
+    const dirHigh = await makeFixture();
+    await precompressStaticAssets({
+      distDir: dirLow,
+      algorithms: ['zstd'],
+      threshold: 1,
+      zstdLevel: 3,
+    });
+    await precompressStaticAssets({
+      distDir: dirHigh,
+      algorithms: ['zstd'],
+      threshold: 1,
+      zstdLevel: 22,
+    });
+
+    const low = await fs.readFile(`${chunkPath(dirLow)}.zst`);
+    const high = await fs.readFile(`${chunkPath(dirHigh)}.zst`);
+    expect(high.length).toBeLessThanOrEqual(low.length);
+    expect(low.equals(high)).toBe(false);
+
+    // Integrity: both frames decompress back to the original bytes.
+    const original = await fs.readFile(chunkPath(dirLow));
+    expect(zlib.zstdDecompressSync(low).equals(original)).toBe(true);
+    expect(zlib.zstdDecompressSync(high).equals(original)).toBe(true);
+  });
+});
+
+describe('precompressStaticAssets — gzip-baseline pruning (issue #6)', () => {
+  it('prunes brotli that is worse than gzip by default', async () => {
+    // On the repetitive fixture, brotli q0 (~98 B) loses to gzip (~67 B)
+    // while zstd (~35 B) wins — so exactly .br must be pruned.
+    const distDir = await makeFixture();
+    const result = await precompressStaticAssets({
+      distDir,
+      threshold: 1,
+      brotliQuality: 0,
+    });
+
+    expect(await exists(`${chunkPath(distDir)}.br`)).toBe(false);
+    expect(await exists(`${chunkPath(distDir)}.gz`)).toBe(true);
+    expect(await exists(`${chunkPath(distDir)}.zst`)).toBe(true);
+    expect(result.files).toBe(1);
+    expect(result.sidecars).toBe(2);
+  });
+
+  it('pruneWorseThanGzip: false keeps every sidecar that beats raw', async () => {
+    const distDir = await makeFixture();
+    const result = await precompressStaticAssets({
+      distDir,
+      threshold: 1,
+      brotliQuality: 0,
+      pruneWorseThanGzip: false,
+    });
+
+    expect(await exists(`${chunkPath(distDir)}.br`)).toBe(true);
+    expect(await exists(`${chunkPath(distDir)}.gz`)).toBe(true);
+    expect(await exists(`${chunkPath(distDir)}.zst`)).toBe(true);
+    expect(result.sidecars).toBe(3);
+  });
+
+  it('compares against the flat file when gzip is not in algorithms', async () => {
+    // No gzip baseline: even a bad brotli run is written when it beats raw.
+    const distDir = await makeFixture();
+    const result = await precompressStaticAssets({
+      distDir,
+      algorithms: ['brotli'],
+      threshold: 1,
+      brotliQuality: 0,
+    });
+
+    expect(await exists(`${chunkPath(distDir)}.br`)).toBe(true);
+    expect(await exists(`${chunkPath(distDir)}.gz`)).toBe(false);
+    expect(result.sidecars).toBe(1);
+  });
+
+  it('writes nothing for incompressible input (pruning inert)', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'encfold-'));
+    tempDirs.push(root);
+    const staticDir = path.join(root, 'static', 'chunks');
+    await fs.mkdir(staticDir, { recursive: true });
+    const file = path.join(staticDir, 'random.js');
+    await fs.writeFile(file, highEntropyBuffer(65536));
+
+    const result = await precompressStaticAssets({
+      distDir: root,
+      threshold: 1,
+    });
+
+    // Every algorithm expands high-entropy input: no sidecar beats the flat
+    // file, so none is written and the prune rule never engages.
+    expect(result.files).toBe(1);
+    expect(result.sidecars).toBe(0);
+    expect(await exists(`${file}.br`)).toBe(false);
+    expect(await exists(`${file}.gz`)).toBe(false);
+    expect(await exists(`${file}.zst`)).toBe(false);
   });
 });

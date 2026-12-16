@@ -382,6 +382,22 @@ describe('createBufferedCompressionHandler — negotiation', () => {
     expect(decompress(res.body, 'gzip').toString()).toBe(BIG_HTML);
   });
 
+  it('honors zstdLevel through Node params (not the ignored {level} option)', async () => {
+    // Regression pin for issue #6: Node's one-shot zstd API ignores a
+    // top-level `{ level }`, so pre-fix both rigs emitted byte-identical
+    // default-level frames. With params + ZSTD_c_compressionLevel the two
+    // levels must produce different (both valid) output.
+    const low = await startRig({ zstdLevel: 3 });
+    const high = await startRig({ zstdLevel: 22 });
+    const a = await low.request('/html', { 'Accept-Encoding': 'zstd' });
+    const b = await high.request('/html', { 'Accept-Encoding': 'zstd' });
+    expect(a.headers['content-encoding']).toBe('zstd');
+    expect(b.headers['content-encoding']).toBe('zstd');
+    expect(zlib.zstdDecompressSync(a.body).toString()).toBe(BIG_HTML);
+    expect(zlib.zstdDecompressSync(b.body).toString()).toBe(BIG_HTML);
+    expect(a.body.equals(b.body)).toBe(false);
+  });
+
   it('does not wrap HEAD requests', async () => {
     const rig = await startRig();
     const res = await rig.request(

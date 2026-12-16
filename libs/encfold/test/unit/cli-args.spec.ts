@@ -34,6 +34,27 @@ describe('parseArgv', () => {
     expect(opts.failOnEmpty).toBe(false);
   });
 
+  it('parses --no-prune as pruneWorseThanGzip: false', () => {
+    const opts = parseArgv(['postbuild', '--no-prune']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.precompress.pruneWorseThanGzip).toBe(false);
+  });
+
+  it('leaves pruneWorseThanGzip unset by default', () => {
+    const opts = parseArgv(['precompress', '--dist-dir', '/tmp/out']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    // Unset means "precompress decides" — the API default is true (prune).
+    expect(opts.precompress.pruneWorseThanGzip).toBeUndefined();
+  });
+
+  it('documents --no-prune in the help text', () => {
+    expect(cliHelpText()).toContain('--no-prune');
+  });
+
   it('returns help for --help', () => {
     expect(parseArgv(['--help'])).toBe('help');
     expect(parseArgv(['postbuild', '-h'])).toBe('help');
