@@ -30,10 +30,10 @@ Negotiation helpers (`negotiateEncodingOrder`, `pickPrecompressedVariant`, …) 
 
 ## CLI — precompress after build
 
-| Command | When to use |
-|--------|-------------|
-| **`encfold postbuild`** | Right after **`next build`**, with cwd = app root (uses `./.next`, **exits 1** if nothing to compress) |
-| **`encfold precompress --dist-dir <path>`** | Any output tree with a `static/` folder (does not fail on empty) |
+| Command                                     | When to use                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **`encfold postbuild`**                     | Right after **`next build`**, with cwd = app root (uses `./.next`, **exits 1** if nothing to compress) |
+| **`encfold precompress --dist-dir <path>`** | Any output tree with a `static/` folder (does not fail on empty)                                       |
 
 ```bash
 next build && encfold postbuild
@@ -109,7 +109,7 @@ Constant for copy-paste: `ENCFOLD_POSTBUILD_COMMAND` → `'encfold postbuild'`.
 ### Runtime (custom server)
 
 ```ts
-import { nextEncfoldFastifyPlugin } from 'encfold/next';
+import { nextEncfoldFastifyPlugin } from 'encfold/next/fastify';
 
 await server.register(nextEncfoldFastifyPlugin, {
   appDir: process.cwd(),
@@ -117,7 +117,10 @@ await server.register(nextEncfoldFastifyPlugin, {
 });
 ```
 
-Peers for Fastify wirers: `fastify`, `fastify-plugin`.
+`encfold/next` itself has **no** Fastify requirement — the Next-specific wirer
+lives in its own subpath (`encfold/next/fastify`), so Next-only consumers never
+need `fastify` / `fastify-plugin` (the optional peers of the Fastify wirers)
+installed.
 
 ## Fastify (`encfold/fastify`)
 
@@ -135,6 +138,8 @@ await server.register(encfoldFastifyPlugin, {
 ## Testing (e2e)
 
 The package e2e suite includes **`test/e2e/mini-next-app`**: a real minimal Next.js app (own `package.json`, **excluded** from the monorepo pnpm workspace). Tests run `npm ci`, `npm run build` (`next build` + `postbuild` → `encfold postbuild`), then HTTP checks via `nextEncfoldFastifyPlugin`.
+
+Further e2e specs cover the CLI contract against the compiled bin (`test/e2e/cli.spec.ts`) and the **published artifact** — `npm pack` → install into a fresh project **without** Fastify peers → subpath imports, `withEncfold`, and the installed `encfold` bin (`test/e2e/consumer-package.spec.ts`).
 
 ## License
 

@@ -30,6 +30,10 @@
       "import": "./dist/next/index.js",
       "types": "./dist/next/index.d.ts"
     },
+    "./next/fastify": {
+      "import": "./dist/next/fastify.js",
+      "types": "./dist/next/fastify.d.ts"
+    },
     "./cli": {
       "import": "./dist/cli.js",
       "types": "./dist/cli.d.ts"
