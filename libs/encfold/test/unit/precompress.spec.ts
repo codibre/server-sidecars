@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { precompressStaticAssets } from '../../src/precompress-static-assets.js';
 
@@ -84,35 +85,50 @@ function chunkPath(distDir: string): string {
 }
 
 describe('precompressStaticAssets — zstd compression level (issue #6)', () => {
-  it('honors zstdLevel: different levels produce different output', async () => {
+  it('passes zstdLevel through params — the only option Node zstd honors', async () => {
     // Node's one-shot zstd API ignores a top-level `{ level }` and silently
-    // compresses at the built-in default. Pre-fix, both runs below emitted
-    // byte-identical default-level frames; with params +
-    // ZSTD_c_compressionLevel they must differ.
-    const dirLow = await makeFixture();
-    const dirHigh = await makeFixture();
-    await precompressStaticAssets({
-      distDir: dirLow,
-      algorithms: ['zstd'],
-      threshold: 1,
-      zstdLevel: 3,
-    });
-    await precompressStaticAssets({
-      distDir: dirHigh,
-      algorithms: ['zstd'],
-      threshold: 1,
-      zstdLevel: 22,
-    });
+    // compresses at the built-in default. Output-byte pins are NOT portable
+    // across Node/zstd builds (small-input frames converge — CI runs Node 26,
+    // where levels 3 and 22 emit identical bytes), so pin the options the
+    // compressor actually receives: spy on zlib.zstdCompress through the CJS
+    // exports object BEFORE the module under test re-captures it.
+    const nodeRequire = createRequire(import.meta.url);
+    const zlibExports = nodeRequire('node:zlib');
+    const realZstdCompress = zlibExports.zstdCompress;
+    const calls: Array<Record<string, unknown>> = [];
+    zlibExports.zstdCompress = (...args: unknown[]) => {
+      calls.push((args[1] ?? {}) as Record<string, unknown>);
+      return (realZstdCompress as (...a: unknown[]) => void)(...args);
+    };
+    try {
+      vi.resetModules();
+      const { precompressStaticAssets: run } =
+        await import('../../src/precompress-static-assets.js');
+      const distDir = await makeFixture();
+      await run({
+        distDir,
+        algorithms: ['zstd'],
+        threshold: 1,
+        zstdLevel: 22,
+      });
 
-    const low = await fs.readFile(`${chunkPath(dirLow)}.zst`);
-    const high = await fs.readFile(`${chunkPath(dirHigh)}.zst`);
-    expect(high.length).toBeLessThanOrEqual(low.length);
-    expect(low.equals(high)).toBe(false);
+      expect(calls.length).toBe(1);
+      const options = calls[0] ?? {};
+      // The bug: `{ level: 22 }` — a key Node's one-shot API drops.
+      expect(options).not.toHaveProperty('level');
+      expect(options.params).toMatchObject({
+        [zlib.constants.ZSTD_c_compressionLevel]: 22,
+      });
 
-    // Integrity: both frames decompress back to the original bytes.
-    const original = await fs.readFile(chunkPath(dirLow));
-    expect(zlib.zstdDecompressSync(low).equals(original)).toBe(true);
-    expect(zlib.zstdDecompressSync(high).equals(original)).toBe(true);
+      // Integrity: the sidecar is real zstd output of the original bytes.
+      const base = chunkPath(distDir);
+      const original = await fs.readFile(base);
+      const sidecar = await fs.readFile(`${base}.zst`);
+      expect(zlib.zstdDecompressSync(sidecar).equals(original)).toBe(true);
+    } finally {
+      zlibExports.zstdCompress = realZstdCompress;
+      vi.resetModules();
+    }
   });
 });
 

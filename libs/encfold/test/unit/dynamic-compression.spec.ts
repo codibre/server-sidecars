@@ -1,7 +1,8 @@
 import { createServer, request as httpRequest, type Server } from 'node:http';
+import { createRequire } from 'node:module';
 import zlib from 'node:zlib';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createBufferedCompressionHandler,
@@ -382,20 +383,76 @@ describe('createBufferedCompressionHandler — negotiation', () => {
     expect(decompress(res.body, 'gzip').toString()).toBe(BIG_HTML);
   });
 
-  it('honors zstdLevel through Node params (not the ignored {level} option)', async () => {
-    // Regression pin for issue #6: Node's one-shot zstd API ignores a
-    // top-level `{ level }`, so pre-fix both rigs emitted byte-identical
-    // default-level frames. With params + ZSTD_c_compressionLevel the two
-    // levels must produce different (both valid) output.
-    const low = await startRig({ zstdLevel: 3 });
-    const high = await startRig({ zstdLevel: 22 });
-    const a = await low.request('/html', { 'Accept-Encoding': 'zstd' });
-    const b = await high.request('/html', { 'Accept-Encoding': 'zstd' });
-    expect(a.headers['content-encoding']).toBe('zstd');
-    expect(b.headers['content-encoding']).toBe('zstd');
-    expect(zlib.zstdDecompressSync(a.body).toString()).toBe(BIG_HTML);
-    expect(zlib.zstdDecompressSync(b.body).toString()).toBe(BIG_HTML);
-    expect(a.body.equals(b.body)).toBe(false);
+  it('passes zstdLevel through params — the only option Node zstd honors', async () => {
+    // Regression pin for issue #6, portable across Node/zstd builds: output
+    // bytes for a given level vary between builds (CI runs Node 26, where
+    // small-input frames converge), so pin the OPTIONS the compressor
+    // receives — spy on zlib.zstdCompress before a fresh module capture.
+    const nodeRequire = createRequire(import.meta.url);
+    const zlibExports = nodeRequire('node:zlib');
+    const realZstdCompress = zlibExports.zstdCompress;
+    const calls: Array<Record<string, unknown>> = [];
+    zlibExports.zstdCompress = (...args: unknown[]) => {
+      calls.push((args[1] ?? {}) as Record<string, unknown>);
+      return (realZstdCompress as (...a: unknown[]) => void)(...args);
+    };
+    try {
+      vi.resetModules();
+      const { createBufferedCompressionHandler: createFreshHandler } =
+        await import('../../src/dynamic-compression.js');
+      const handler = createFreshHandler({ zstdLevel: 22 });
+      const server = createServer((req, res) => {
+        handler(req, res, () => {
+          res.setHeader('content-type', 'text/html');
+          res.end(BIG_HTML);
+        });
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      const { port } = server.address() as { port: number };
+
+      const res = await new Promise<{
+        contentEncoding: string | undefined;
+        body: Buffer;
+      }>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: '/',
+            method: 'GET',
+            headers: { 'Accept-Encoding': 'zstd' },
+          },
+          (r) => {
+            const chunks: Buffer[] = [];
+            r.on('data', (c) => chunks.push(c));
+            r.on('end', () =>
+              resolve({
+                contentEncoding: r.headers['content-encoding'],
+                body: Buffer.concat(chunks),
+              }),
+            );
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+      expect(res.contentEncoding).toBe('zstd');
+      expect(calls.length).toBe(1);
+      const options = calls[0] ?? {};
+      // The bug: `{ level: 22 }` — a key Node's one-shot API drops.
+      expect(options).not.toHaveProperty('level');
+      expect(options.params).toMatchObject({
+        [zlib.constants.ZSTD_c_compressionLevel]: 22,
+      });
+      expect(zlib.zstdDecompressSync(res.body).toString()).toBe(BIG_HTML);
+    } finally {
+      zlibExports.zstdCompress = realZstdCompress;
+      vi.resetModules();
+    }
   });
 
   it('does not wrap HEAD requests', async () => {
