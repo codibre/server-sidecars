@@ -2,13 +2,22 @@
 
 **Fold encodings at build time. Unfold the right one per request.**
 
-Framework-agnostic utilities for **pre-compressed static sidecars** (brotli, zstd, gzip) and optional **Fastify** serving. Next.js (and other stacks) connect via **wirer** subpaths — not via the main export.
+Framework-agnostic utilities for **pre-compressed static sidecars** (brotli,
+zstd, gzip), a framework-agnostic **`node:http` serving handler**, and optional
+**Fastify** wirers. Next.js (and other stacks) connect via **wirer** subpaths —
+not via the main export.
 
 Inspired by the [multi-encoding compress proposal](https://github.com/vercel/next.js/pull/102407) for Next.js.
 
 ## Install
 
 ```bash
+# Apps that serve sidecars at runtime (custom-server handler, Fastify wirer,
+# or `withEncfold` in a next.config loaded by `next start`):
+pnpm add encfold
+
+# Build-time-only pipelines (postbuild CLI in CI; a proxy/CDN serves the
+# sidecars): a dev dependency is enough.
 pnpm add -D encfold
 ```
 
@@ -26,7 +35,9 @@ await precompressStaticAssets({
 });
 ```
 
-Negotiation helpers (`negotiateEncodingOrder`, `pickPrecompressedVariant`, …) are exported from the same entry.
+Negotiation helpers (`negotiateEncodingOrder`, `pickPrecompressedVariant`, …)
+and the framework-free serving handler `createStaticSidecarHandler` (plain
+`node:http` — see Runtime below) are exported from the same entry.
 
 ## CLI — precompress after build
 
@@ -106,7 +117,43 @@ export default nextConfig;
 
 Constant for copy-paste: `ENCFOLD_POSTBUILD_COMMAND` → `'encfold postbuild'`.
 
-### Runtime (custom server)
+### Runtime (custom server — no Fastify required)
+
+`createStaticSidecarHandler` is a plain `node:http` request handler — mount it
+in front of anything (a Next custom server, Express, a bare
+`http.createServer`). `encfold` is then a **runtime dependency** of your app:
+
+```js
+// server.mjs
+import { createServer } from 'node:http';
+import next from 'next';
+import { createStaticSidecarHandler } from 'encfold';
+import { resolveNextEncfoldPaths } from 'encfold/next';
+
+const nextApp = next({ dev: false });
+const handle = nextApp.getRequestHandler();
+await nextApp.prepare();
+
+const { staticRoot, staticUrlPrefix } = resolveNextEncfoldPaths({
+  appDir: process.cwd(),
+  basePath: '/gestor',
+});
+const serveSidecars = createStaticSidecarHandler({
+  staticRoot,
+  staticUrlPrefix,
+});
+
+createServer((req, res) => {
+  serveSidecars(req, res, () => handle(req, res));
+}).listen(3000);
+```
+
+Non-GET requests, paths outside the static prefix, traversal attempts and
+missing files fall through to your handler — you stay in charge of pages and
+404s. Negotiation (q-values, `*`, sidecar order, `Vary`) is identical to the
+Fastify wirer: both share the same resolver.
+
+### Runtime (custom server — Fastify)
 
 ```ts
 import { nextEncfoldFastifyPlugin } from 'encfold/next/fastify';
