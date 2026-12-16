@@ -1,0 +1,108 @@
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { cliHelpText, parseArgv } from '../../src/cli-args.js';
+
+describe('parseArgv', () => {
+  it('postbuild defaults to cwd/.next and fails on empty', () => {
+    const opts = parseArgv(['postbuild']);
+    expect(opts).not.toBe('help');
+    if (opts === 'help') {
+      return;
+    }
+    expect(opts.command).toBe('postbuild');
+    expect(opts.distDir).toBe(path.resolve('.next'));
+    expect(opts.failOnEmpty).toBe(true);
+  });
+
+  it('precompress does not fail on empty by default', () => {
+    const opts = parseArgv(['precompress', '--dist-dir', '/tmp/out']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('precompress');
+    expect(opts.failOnEmpty).toBe(false);
+    expect(opts.distDir).toBe(path.resolve('/tmp/out'));
+  });
+
+  it('honors --allow-empty on postbuild', () => {
+    const opts = parseArgv(['postbuild', '--allow-empty']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.failOnEmpty).toBe(false);
+  });
+
+  it('returns help for --help', () => {
+    expect(parseArgv(['--help'])).toBe('help');
+    expect(parseArgv(['postbuild', '-h'])).toBe('help');
+  });
+
+  it('parses --threshold on postbuild', () => {
+    const opts = parseArgv(['postbuild', '--threshold', '0']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.precompress.threshold).toBe(0);
+  });
+
+  it('rejects unknown flags', () => {
+    expect(() => parseArgv(['postbuild', '--nope'])).toThrow(/Unknown option/);
+  });
+});
+
+describe('parseArgv next-start', () => {
+  it('defaults dir to cwd and leaves port/hostname to runtime env', () => {
+    const opts = parseArgv(['next-start']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dir).toBe(process.cwd());
+    expect(opts.basePath).toBeUndefined();
+    expect(opts.port).toBeUndefined();
+    expect(opts.hostname).toBeUndefined();
+  });
+
+  it('parses --dir/--base-path/--port/--hostname', () => {
+    const opts = parseArgv([
+      'next-start',
+      '--dir',
+      '/tmp/app',
+      '--base-path',
+      '/gestor',
+      '--port',
+      '4321',
+      '--hostname',
+      '127.0.0.1',
+    ]);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dir).toBe('/tmp/app');
+    expect(opts.basePath).toBe('/gestor');
+    expect(opts.port).toBe(4321);
+    expect(opts.hostname).toBe('127.0.0.1');
+  });
+
+  it('rejects a non-numeric --port', () => {
+    expect(() => parseArgv(['next-start', '--port', 'abc'])).toThrow(
+      /--port must be a number/,
+    );
+  });
+
+  it('rejects missing flag values', () => {
+    expect(() => parseArgv(['next-start', '--port'])).toThrow(
+      /Missing value for --port/,
+    );
+    expect(() => parseArgv(['next-start', '--dir'])).toThrow(
+      /Missing value for --dir/,
+    );
+  });
+
+  it('documents next-start in the help text', () => {
+    expect(cliHelpText()).toContain('encfold next-start');
+  });
+});

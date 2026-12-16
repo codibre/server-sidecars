@@ -1,35 +1,29 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import {
+  buildMiniNextApp,
+  encfoldCliPath,
+  miniNextAppDir,
+  miniNextBasePath,
+  pickLargestStaticChunk,
+} from './helpers.js';
 import { nextEncfoldFastifyPlugin } from '../../src/next/fastify.js';
-import { precompressStaticAssets } from '../../src/precompress-static-assets.js';
-
-const fixtureSourceDir = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../fixtures/sample-next-app',
-);
-
-const basePath = '/demo-app';
-const chunkRel = 'chunks/entry.js';
-const staticUrl = `${basePath}/_next/static/${chunkRel}`;
-
-/** Compressible payload (evaluated at test runtime, not in the static fixture file). */
-const chunkSource = `/* encfold e2e */\nexport const sample = ${JSON.stringify(
-  'encfold-e2e-' + 'console.log(1);'.repeat(80) + 'x'.repeat(2048),
-)};\n`;
-
-interface HttpResult {
-  status: number;
-  contentEncoding: string | undefined;
-  vary: string | undefined;
-  body: Buffer;
-}
+import {
+  startNextWithSidecars,
+  type RunningNextStart,
+} from '../../src/next/start-server.js';
+import {
+  runServingMatrix,
+  type HttpResult,
+  type ServingPaths,
+} from './serving-matrix.js';
 
 function firstHeader(value: string | string[] | undefined): string | undefined {
   if (value === undefined) {
@@ -38,11 +32,12 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-async function getAsset(
+function httpGet(
   port: number,
   acceptEncoding: string | undefined,
+  urlPath: string,
 ): Promise<HttpResult> {
-  return await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {};
     if (acceptEncoding !== undefined) {
       headers['Accept-Encoding'] = acceptEncoding;
@@ -51,7 +46,7 @@ async function getAsset(
       {
         hostname: '127.0.0.1',
         port,
-        path: staticUrl,
+        path: urlPath,
         method: 'GET',
         headers,
       },
@@ -62,6 +57,7 @@ async function getAsset(
           resolve({
             status: res.statusCode ?? 0,
             contentEncoding: firstHeader(res.headers['content-encoding']),
+            contentType: firstHeader(res.headers['content-type']),
             vary: firstHeader(res.headers['vary']),
             body: Buffer.concat(chunks),
           });
@@ -73,124 +69,212 @@ async function getAsset(
   });
 }
 
-async function copyDir(src: string, dest: string): Promise<void> {
-  await fs.mkdir(dest, { recursive: true });
-  const entries = await fs.readdir(src, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name === '.next') {
-      continue;
-    }
-    const from = path.join(src, entry.name);
-    const to = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      await copyDir(from, to);
-    } else {
-      await fs.copyFile(from, to);
-    }
-  }
+interface SpawnedServer {
+  proc: ChildProcess;
+  port: number;
 }
 
-describe('e2e: nextEncfoldFastifyPlugin (sample Next static)', () => {
-  let port: number;
-  let app: ReturnType<typeof Fastify>;
-  let appDir: string;
-  let originalBytes: Buffer;
-  let staticChunkPath: string;
+/**
+ * Spawn a server process (the fixture's server.mjs or the compiled encfold
+ * bin) and resolve once it logs its listening address. Both wirings log
+ * `listening on http://<host>:<port>`.
+ */
+function spawnServer(
+  command: string,
+  args: string[],
+  cwd: string,
+): Promise<SpawnedServer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, PORT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(
+        new Error(
+          `server did not start within 120s\nstdout: ${stdout}\nstderr: ${stderr}`,
+        ),
+      );
+    }, 120_000);
+    const fail = (message: string): void => {
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      reject(new Error(`${message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+    };
+
+    child.stdout?.on('data', (buf: Buffer) => {
+      stdout += buf.toString();
+      const match = stdout.match(/listening on http:\/\/[^:]+:(\d+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ proc: child, port: Number(match[1]) });
+      }
+    });
+    child.stderr?.on('data', (buf: Buffer) => {
+      stderr += buf.toString();
+    });
+    child.on('error', (err) => fail(`failed to spawn server: ${err.message}`));
+    child.on('exit', (code) => fail(`server exited early (code ${code})`));
+  });
+}
+
+describe('e2e: mini Next app static serving (npm build + encfold postbuild)', () => {
+  let paths: ServingPaths;
 
   beforeAll(async () => {
-    appDir = await fs.mkdtemp(path.join(os.tmpdir(), 'encfold-e2e-next-'));
-    await copyDir(fixtureSourceDir, appDir);
-    await fs.mkdir(path.join(appDir, '.next/static/chunks'), {
-      recursive: true,
+    await buildMiniNextApp();
+
+    const chunk = await pickLargestStaticChunk(miniNextAppDir);
+    paths = {
+      staticChunkPath: chunk.absolutePath,
+      staticAssetUrl: `${miniNextBasePath}/_next/static/${chunk.relFromStatic}`,
+      originalBytes: await fs.readFile(chunk.absolutePath),
+    };
+
+    for (const ext of ['.br', '.gz', '.zst']) {
+      await fs.access(`${paths.staticChunkPath}${ext}`);
+    }
+  }, 600_000);
+
+  describe('Fastify plugin wiring (encfold/next/fastify, in-process)', () => {
+    let app: ReturnType<typeof Fastify> | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      app = Fastify();
+      await app.register(nextEncfoldFastifyPlugin, {
+        appDir: miniNextAppDir,
+        basePath: miniNextBasePath,
+      });
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      port = (app.server.address() as { port: number }).port;
     });
 
-    staticChunkPath = path.join(appDir, '.next/static', chunkRel);
-    await fs.writeFile(staticChunkPath, chunkSource, 'utf8');
-    originalBytes = Buffer.from(chunkSource, 'utf8');
-
-    await precompressStaticAssets({
-      distDir: path.join(appDir, '.next'),
-      threshold: 0,
+    afterAll(async () => {
+      await app?.close();
     });
 
-    app = Fastify();
-    await app.register(nextEncfoldFastifyPlugin, {
-      appDir,
-      basePath,
+    runServingMatrix(
+      () => paths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
+      miniNextBasePath,
+    );
+  });
+
+  describe('app-owned server wiring (node:http handler, no Fastify)', () => {
+    let proc: ChildProcess | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      const spawned = await spawnServer(
+        process.execPath,
+        ['server.mjs'],
+        miniNextAppDir,
+      );
+      proc = spawned.proc;
+      port = spawned.port;
+    }, 600_000);
+
+    afterAll(() => {
+      proc?.kill('SIGTERM');
     });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    port = (app.server.address() as { port: number }).port;
+
+    runServingMatrix(
+      () => paths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
+      miniNextBasePath,
+    );
   });
 
-  afterAll(async () => {
-    await app.close();
-    await fs.rm(appDir, { recursive: true, force: true });
+  describe('CLI wiring (encfold next-start, spawned compiled bin)', () => {
+    let proc: ChildProcess | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      const spawned = await spawnServer(
+        process.execPath,
+        [encfoldCliPath, 'next-start', '--port', '0'],
+        miniNextAppDir,
+      );
+      proc = spawned.proc;
+      port = spawned.port;
+    }, 600_000);
+
+    afterAll(() => {
+      proc?.kill('SIGTERM');
+    });
+
+    runServingMatrix(
+      () => paths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
+      miniNextBasePath,
+    );
   });
 
-  it('serves brotli sidecar when Accept-Encoding: br', async () => {
-    const sidecar = await fs.readFile(`${staticChunkPath}.br`);
-    const res = await getAsset(port, 'br');
-    expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBe('br');
-    expect(res.vary).toBe('Accept-Encoding');
-    expect(res.body.equals(sidecar)).toBe(true);
-  });
+  describe('in-process module API (startNextWithSidecars)', () => {
+    let running: RunningNextStart | undefined;
+    let port = 0;
 
-  it('serves gzip sidecar when Accept-Encoding: gzip', async () => {
-    const sidecar = await fs.readFile(`${staticChunkPath}.gz`);
-    const res = await getAsset(port, 'gzip');
-    expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBe('gzip');
-    expect(res.body.equals(sidecar)).toBe(true);
-  });
+    beforeAll(async () => {
+      running = await startNextWithSidecars({
+        appDir: miniNextAppDir,
+        port: 0,
+        hostname: '127.0.0.1',
+      });
+      port = running.port;
+    }, 600_000);
 
-  it('serves zstd sidecar when Accept-Encoding: zstd', async () => {
-    const sidecar = await fs.readFile(`${staticChunkPath}.zst`);
-    const res = await getAsset(port, 'zstd');
-    expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBe('zstd');
-    expect(res.body.equals(sidecar)).toBe(true);
-  });
+    afterAll(async () => {
+      await running?.close();
+    });
 
-  it('respects q-values (prefers br over gzip)', async () => {
-    const br = await fs.readFile(`${staticChunkPath}.br`);
-    const res = await getAsset(port, 'br;q=1, gzip;q=0.5');
-    expect(res.contentEncoding).toBe('br');
-    expect(res.body.equals(br)).toBe(true);
-  });
+    it('serves negotiated sidecars and delegates everything else to Next', async () => {
+      const br = await fs.readFile(`${paths.staticChunkPath}.br`);
 
-  it('uses server sidecar order when client sends * (br over zstd over gzip)', async () => {
-    const br = await fs.readFile(`${staticChunkPath}.br`);
-    const res = await getAsset(port, '*');
-    expect(res.contentEncoding).toBe('br');
-    expect(res.body.equals(br)).toBe(true);
-  });
+      const asset = await httpGet(port, 'br', paths.staticAssetUrl);
+      expect(asset.status).toBe(200);
+      expect(asset.contentEncoding).toBe('br');
+      expect(asset.body.equals(br)).toBe(true);
 
-  it('picks first acceptable encoding in client list when q is equal', async () => {
-    const br = await fs.readFile(`${staticChunkPath}.br`);
-    const zstd = await fs.readFile(`${staticChunkPath}.zst`);
+      const original = await httpGet(port, 'identity', paths.staticAssetUrl);
+      expect(original.status).toBe(200);
+      expect(original.body.equals(paths.originalBytes)).toBe(true);
 
-    const allListed = await getAsset(port, 'br, zstd, gzip');
-    expect(allListed.contentEncoding).toBe('br');
-    expect(allListed.body.equals(br)).toBe(true);
+      const missing = await httpGet(
+        port,
+        'br',
+        `${miniNextBasePath}/_next/static/chunks/does-not-exist.js`,
+      );
+      expect(missing.status).toBe(404);
 
-    const zstdBeforeGzip = await getAsset(port, 'zstd, gzip');
-    expect(zstdBeforeGzip.contentEncoding).toBe('zstd');
-    expect(zstdBeforeGzip.body.equals(zstd)).toBe(true);
-  });
+      // No trailing slash: Next 308-redirects `/demo-app/` → `/demo-app`.
+      const page = await httpGet(port, undefined, miniNextBasePath);
+      expect(page.status).toBe(200);
+    });
 
-  it('serves uncompressed original for identity (no Content-Encoding)', async () => {
-    const res = await getAsset(port, 'identity');
-    expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBeUndefined();
-    expect(res.vary).toBe('Accept-Encoding');
-    expect(res.body.equals(originalBytes)).toBe(true);
-  });
-
-  it('serves uncompressed when Accept-Encoding is missing', async () => {
-    const res = await getAsset(port, undefined);
-    expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBeUndefined();
-    expect(res.body.equals(originalBytes)).toBe(true);
+    it('fails clearly when run outside a Next.js app', async () => {
+      const tempDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), 'encfold-start-'),
+      );
+      try {
+        await expect(
+          startNextWithSidecars({
+            appDir: tempDir,
+            port: 0,
+            hostname: '127.0.0.1',
+          }),
+        ).rejects.toThrow(/could not resolve 'next'/);
+      } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

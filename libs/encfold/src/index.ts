@@ -14,6 +14,16 @@ export {
   isZstdSupported,
   precompressStaticAssets,
 } from './precompress-static-assets.js';
+export {
+  createStaticSidecarHandler,
+  type SidecarNextFunction,
+} from './sidecar-handler.js';
+export {
+  createSidecarResolver,
+  type SidecarResolution,
+  type SidecarResolver,
+  type SidecarResolverOptions,
+} from './sidecar-resolver.js';
 export type {
   CompressionAlgorithm,
   PrecompressOptions,
