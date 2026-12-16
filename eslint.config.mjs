@@ -8,10 +8,19 @@ const MAX_LINES = 300;
 
 /** @type {import('eslint').ESLint} **/
 export default [
+    // Global ignores: a standalone `ignores` object (no `files`) excludes these
+    // paths from the ENTIRE run. Per-block `ignores` only scope that block, so
+    // the e2e fixture's generated `.next/types/**/*.ts` would otherwise be
+    // re-matched by the `**/test/**/*.ts` block below and linted with the
+    // default (espree) parser, breaking `pnpm lint` after any e2e build.
+    {
+        ignores: [
+            '**/test/e2e/mini-next-app/**',
+        ],
+    },
     {
         files: ['**/*.ts'],
         ignores: [
-            '**/test/e2e/mini-next-app/**',
             '**/dist/**/*',
             '**/lib/**/*',
             '**/build/**/*',
