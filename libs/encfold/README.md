@@ -45,6 +45,7 @@ and the framework-free serving handler `createStaticSidecarHandler` (plain
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | **`encfold postbuild`**                     | Right after **`next build`**, with cwd = app root (uses `./.next`, **exits 1** if nothing to compress) |
 | **`encfold precompress --dist-dir <path>`** | Any output tree with a `static/` folder (does not fail on empty)                                       |
+| **`encfold next-start`**                    | Run a Next.js app serving sidecars — transparent drop-in for `next start`                              |
 
 ```bash
 next build && encfold postbuild
@@ -116,6 +117,26 @@ export default nextConfig;
 ```
 
 Constant for copy-paste: `ENCFOLD_POSTBUILD_COMMAND` → `'encfold postbuild'`.
+
+### Runtime — `encfold next-start` (simplest)
+
+A transparent drop-in for `next start`: it boots your Next.js app and serves
+`/_next/static` through the sidecar handler automatically. `basePath` is read
+from the build output (`.next/required-server-files.json`); port/hostname
+follow `$PORT`/`$HOSTNAME` (or `--port`/`--hostname`, `--dir`, `--base-path`).
+Pages, SSR and API routes are handled by Next itself — encfold only takes the
+static prefix:
+
+```json
+{
+  "scripts": {
+    "start": "encfold next-start"
+  }
+}
+```
+
+Need custom logic (auth, extra routes, logging)? The command is a thin wrapper
+over the same pieces — wire the handler yourself:
 
 ### Runtime (custom server — no Fastify required)
 

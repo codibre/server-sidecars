@@ -1,17 +1,24 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import Fastify from 'fastify';
-import { afterAll, beforeAll, describe } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   buildMiniNextApp,
+  encfoldCliPath,
   miniNextAppDir,
   miniNextBasePath,
   pickLargestStaticChunk,
 } from './helpers.js';
 import { nextEncfoldFastifyPlugin } from '../../src/next/fastify.js';
+import {
+  startNextWithSidecars,
+  type RunningNextStart,
+} from '../../src/next/start-server.js';
 import {
   runServingMatrix,
   type HttpResult,
@@ -59,6 +66,60 @@ function httpGet(
     );
     req.on('error', reject);
     req.end();
+  });
+}
+
+interface SpawnedServer {
+  proc: ChildProcess;
+  port: number;
+}
+
+/**
+ * Spawn a server process (the fixture's server.mjs or the compiled encfold
+ * bin) and resolve once it logs its listening address. Both wirings log
+ * `listening on http://<host>:<port>`.
+ */
+function spawnServer(
+  command: string,
+  args: string[],
+  cwd: string,
+): Promise<SpawnedServer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, PORT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(
+        new Error(
+          `server did not start within 120s\nstdout: ${stdout}\nstderr: ${stderr}`,
+        ),
+      );
+    }, 120_000);
+    const fail = (message: string): void => {
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      reject(new Error(`${message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+    };
+
+    child.stdout?.on('data', (buf: Buffer) => {
+      stdout += buf.toString();
+      const match = stdout.match(/listening on http:\/\/[^:]+:(\d+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ proc: child, port: Number(match[1]) });
+      }
+    });
+    child.stderr?.on('data', (buf: Buffer) => {
+      stderr += buf.toString();
+    });
+    child.on('error', (err) => fail(`failed to spawn server: ${err.message}`));
+    child.on('exit', (code) => fail(`server exited early (code ${code})`));
   });
 }
 
@@ -110,54 +171,14 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
     let proc: ChildProcess | undefined;
     let port = 0;
 
-    function spawnAppServer(): Promise<number> {
-      return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['server.mjs'], {
-          cwd: miniNextAppDir,
-          env: { ...process.env, PORT: '0' },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        proc = child;
-
-        let stdout = '';
-        let stderr = '';
-        const rejectWith = (message: string): void => {
-          child.kill('SIGKILL');
-          reject(new Error(`${message}\nstdout: ${stdout}\nstderr: ${stderr}`));
-        };
-        const timer = setTimeout(
-          () => rejectWith('app server did not start within 120s'),
-          120_000,
-        );
-        const fail = (message: string): void => {
-          clearTimeout(timer);
-          rejectWith(message);
-        };
-
-        child.stdout?.on('data', (buf: Buffer) => {
-          stdout += buf.toString();
-          const match = stdout.match(
-            /encfold-e2e-server listening on http:\/\/127\.0\.0\.1:(\d+)/,
-          );
-          if (match) {
-            clearTimeout(timer);
-            resolve(Number(match[1]));
-          }
-        });
-        child.stderr?.on('data', (buf: Buffer) => {
-          stderr += buf.toString();
-        });
-        child.on('error', (err) =>
-          fail(`failed to spawn app server: ${err.message}`),
-        );
-        child.on('exit', (code) =>
-          fail(`app server exited early (code ${code})`),
-        );
-      });
-    }
-
     beforeAll(async () => {
-      port = await spawnAppServer();
+      const spawned = await spawnServer(
+        process.execPath,
+        ['server.mjs'],
+        miniNextAppDir,
+      );
+      proc = spawned.proc;
+      port = spawned.port;
     }, 600_000);
 
     afterAll(() => {
@@ -170,5 +191,90 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
         httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
       miniNextBasePath,
     );
+  });
+
+  describe('CLI wiring (encfold next-start, spawned compiled bin)', () => {
+    let proc: ChildProcess | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      const spawned = await spawnServer(
+        process.execPath,
+        [encfoldCliPath, 'next-start', '--port', '0'],
+        miniNextAppDir,
+      );
+      proc = spawned.proc;
+      port = spawned.port;
+    }, 600_000);
+
+    afterAll(() => {
+      proc?.kill('SIGTERM');
+    });
+
+    runServingMatrix(
+      () => paths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
+      miniNextBasePath,
+    );
+  });
+
+  describe('in-process module API (startNextWithSidecars)', () => {
+    let running: RunningNextStart | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      running = await startNextWithSidecars({
+        appDir: miniNextAppDir,
+        port: 0,
+        hostname: '127.0.0.1',
+      });
+      port = running.port;
+    }, 600_000);
+
+    afterAll(async () => {
+      await running?.close();
+    });
+
+    it('serves negotiated sidecars and delegates everything else to Next', async () => {
+      const br = await fs.readFile(`${paths.staticChunkPath}.br`);
+
+      const asset = await httpGet(port, 'br', paths.staticAssetUrl);
+      expect(asset.status).toBe(200);
+      expect(asset.contentEncoding).toBe('br');
+      expect(asset.body.equals(br)).toBe(true);
+
+      const original = await httpGet(port, 'identity', paths.staticAssetUrl);
+      expect(original.status).toBe(200);
+      expect(original.body.equals(paths.originalBytes)).toBe(true);
+
+      const missing = await httpGet(
+        port,
+        'br',
+        `${miniNextBasePath}/_next/static/chunks/does-not-exist.js`,
+      );
+      expect(missing.status).toBe(404);
+
+      // No trailing slash: Next 308-redirects `/demo-app/` → `/demo-app`.
+      const page = await httpGet(port, undefined, miniNextBasePath);
+      expect(page.status).toBe(200);
+    });
+
+    it('fails clearly when run outside a Next.js app', async () => {
+      const tempDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), 'encfold-start-'),
+      );
+      try {
+        await expect(
+          startNextWithSidecars({
+            appDir: tempDir,
+            port: 0,
+            hostname: '127.0.0.1',
+          }),
+        ).rejects.toThrow(/could not resolve 'next'/);
+      } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

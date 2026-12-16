@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { parseArgv } from '../../src/cli-args.js';
+import { cliHelpText, parseArgv } from '../../src/cli-args.js';
 
 describe('parseArgv', () => {
   it('postbuild defaults to cwd/.next and fails on empty', () => {
@@ -49,5 +49,60 @@ describe('parseArgv', () => {
 
   it('rejects unknown flags', () => {
     expect(() => parseArgv(['postbuild', '--nope'])).toThrow(/Unknown option/);
+  });
+});
+
+describe('parseArgv next-start', () => {
+  it('defaults dir to cwd and leaves port/hostname to runtime env', () => {
+    const opts = parseArgv(['next-start']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dir).toBe(process.cwd());
+    expect(opts.basePath).toBeUndefined();
+    expect(opts.port).toBeUndefined();
+    expect(opts.hostname).toBeUndefined();
+  });
+
+  it('parses --dir/--base-path/--port/--hostname', () => {
+    const opts = parseArgv([
+      'next-start',
+      '--dir',
+      '/tmp/app',
+      '--base-path',
+      '/gestor',
+      '--port',
+      '4321',
+      '--hostname',
+      '127.0.0.1',
+    ]);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dir).toBe('/tmp/app');
+    expect(opts.basePath).toBe('/gestor');
+    expect(opts.port).toBe(4321);
+    expect(opts.hostname).toBe('127.0.0.1');
+  });
+
+  it('rejects a non-numeric --port', () => {
+    expect(() => parseArgv(['next-start', '--port', 'abc'])).toThrow(
+      /--port must be a number/,
+    );
+  });
+
+  it('rejects missing flag values', () => {
+    expect(() => parseArgv(['next-start', '--port'])).toThrow(
+      /Missing value for --port/,
+    );
+    expect(() => parseArgv(['next-start', '--dir'])).toThrow(
+      /Missing value for --dir/,
+    );
+  });
+
+  it('documents next-start in the help text', () => {
+    expect(cliHelpText()).toContain('encfold next-start');
   });
 });
