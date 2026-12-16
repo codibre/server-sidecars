@@ -25,10 +25,14 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 function runInMiniApp(args: string[], timeoutMs = 300_000): CliRunResult {
+  // NOTE: do NOT force NODE_ENV=production here — npm treats it as
+  // --omit=dev, which would skip the `encfold` devDependency (the file: link
+  // the fixture and its postbuild hook depend on). `next build` sets
+  // production mode itself.
   const result = spawnSync('npm', args, {
     cwd: miniNextAppDir,
     encoding: 'utf8',
-    env: { ...process.env, NODE_ENV: 'production' },
+    env: { ...process.env },
     timeout: timeoutMs,
   });
   return {
@@ -46,7 +50,17 @@ export interface CliRunResult {
 
 /** Install npm deps in the isolated mini Next app (not the pnpm workspace). */
 export async function ensureMiniNextDeps(): Promise<void> {
-  if (await pathExists(path.join(miniNextAppDir, 'node_modules'))) {
+  // Check the encfold file: link itself, not just node_modules: a previous
+  // partial install (e.g. npm omitting devDependencies) can leave node_modules
+  // present while `encfold` is missing, which breaks `next build`'s config
+  // import and the postbuild hook with a confusing ERR_MODULE_NOT_FOUND.
+  const encfoldManifest = path.join(
+    miniNextAppDir,
+    'node_modules',
+    'encfold',
+    'package.json',
+  );
+  if (await pathExists(encfoldManifest)) {
     return;
   }
   const hasLock = await pathExists(

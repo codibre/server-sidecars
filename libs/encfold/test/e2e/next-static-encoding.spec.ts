@@ -56,7 +56,8 @@ describe('e2e: mini Next app (npm build + encfold postbuild) + Fastify', () => {
   }, 600_000);
 
   afterAll(async () => {
-    await app.close();
+    // beforeAll may have failed (e.g. fixture install/build) — app can be unset
+    await app?.close();
   });
 
   async function getAsset(
