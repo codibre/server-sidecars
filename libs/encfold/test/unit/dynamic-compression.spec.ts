@@ -16,6 +16,7 @@ const TINY_HTML = '<b>hi</b>';
 
 interface RigResult {
   status: number;
+  statusMessage: string;
   headers: Record<string, string | string[] | undefined>;
   body: Buffer;
 }
@@ -56,6 +57,8 @@ function decompress(body: Buffer, encoding: string | undefined): Buffer {
 }
 
 let endCbFired = false;
+let endCbOnlyFired = false;
+let writeCbFired = false;
 
 /**
  * Real `node:http` server: the compression handler wraps a tiny route table
@@ -187,6 +190,78 @@ async function startRig(
       res.write(Buffer.from('b'.repeat(500)));
       res.end('c'.repeat(500));
     },
+    '/no-ct': (res) => {
+      // No content-type at all: the allowlist is conservative, stay raw.
+      res.end(BIG_HTML);
+    },
+    '/wh-2arg': (res) => {
+      // writeHead(status, headers) form.
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(BIG_HTML);
+    },
+    '/wh-hdrs-only': (res) => {
+      // writeHead(headers) form — not a documented Node overload (vanilla
+      // Node throws ERR_HTTP_INVALID_STATUS_CODE), but the wrapper's
+      // normalization accepts it and commits with the default 200.
+      const writeHeadersOnly = res.writeHead as unknown as (
+        headers: Record<string, string>,
+      ) => void;
+      writeHeadersOnly({ 'content-type': 'text/html' });
+      res.end(BIG_HTML);
+    },
+    '/wh-sse': (res) => {
+      // writeHead with a non-compressible type: degrade and commit the
+      // captured headers uncompressed (no writeHead re-entry).
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: a\n\n');
+      res.end('data: b\n\n');
+    },
+    '/wh-sse-reason': (res) => {
+      // Same, but with an explicit reason phrase to preserve on degrade.
+      res.writeHead(200, 'Streaming Not Started', {
+        'content-type': 'text/event-stream',
+      });
+      res.end('data: b\n\n');
+    },
+    '/end-cb': (res) => {
+      // res.end(callback): the function is the completion callback, never
+      // body content (regression: it used to be stringified into the body).
+      res.setHeader('content-type', 'text/html');
+      res.write(BIG_HTML);
+      res.end(() => {
+        endCbOnlyFired = true;
+      });
+    },
+    '/end-single-big': (res) => {
+      // One final chunk bigger than the cap: degrade at end() time.
+      res.setHeader('content-type', 'text/html');
+      res.end(BIG_HTML);
+    },
+    '/wh-bad-status': (res) => {
+      // Invalid status: Node throws when the compressed headers commit.
+      res.writeHead(999999, { 'content-type': 'text/html' });
+      res.end(BIG_HTML);
+    },
+    '/wh-bad-status-sse': (res) => {
+      // Invalid status + non-compressible type: throws inside degradeNow.
+      res.writeHead(999999, { 'content-type': 'text/event-stream' });
+      res.end('x');
+    },
+    '/write-cb': (res) => {
+      res.setHeader('content-type', 'text/html');
+      const half = Math.floor(BIG_HTML.length / 2);
+      res.write(BIG_HTML.slice(0, half), () => {
+        writeCbFired = true;
+      });
+      res.end(BIG_HTML.slice(half), 'utf8');
+    },
+    '/weird-chunks': (res) => {
+      res.setHeader('content-type', 'text/html');
+      res.write('a'.repeat(2000));
+      res.write(new TextEncoder().encode('b'.repeat(2000)).buffer);
+      res.write(42);
+      res.end();
+    },
   };
 
   const server: Server = createServer((req, res) => {
@@ -218,6 +293,7 @@ async function startRig(
             res.on('end', () =>
               resolve({
                 status: res.statusCode ?? 0,
+                statusMessage: res.statusMessage ?? '',
                 headers: res.headers,
                 body: Buffer.concat(chunks),
               }),
@@ -515,5 +591,110 @@ describe('createBufferedCompressionHandler — guards', () => {
     expect(res.headers['content-encoding']).toBe('zstd');
     const parsed = JSON.parse(decompress(res.body, 'zstd').toString());
     expect(parsed.data).toBe('x'.repeat(2048));
+  });
+});
+
+describe('createBufferedCompressionHandler — response-shape tolerance', () => {
+  it('stays raw with an exact Content-Length when no content-type is set', async () => {
+    const rig = await startRig();
+    const res = await rig.request('/no-ct', { 'Accept-Encoding': 'zstd' });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.headers['content-length']).toBe(String(BIG_HTML.length));
+    expect(res.body.toString()).toBe(BIG_HTML);
+  });
+
+  it('compresses both documented writeHead forms', async () => {
+    const rig = await startRig();
+    const twoArg = await rig.request('/wh-2arg', {
+      'Accept-Encoding': 'zstd, br',
+    });
+    expect(twoArg.status).toBe(200);
+    // Server preference wins: zstd even though the client listed br too.
+    expect(twoArg.headers['content-encoding']).toBe('zstd');
+    expect(decompress(twoArg.body, 'zstd').toString()).toBe(BIG_HTML);
+
+    const hdrsOnly = await rig.request('/wh-hdrs-only', {
+      'Accept-Encoding': 'zstd',
+    });
+    expect(hdrsOnly.status).toBe(200);
+    expect(hdrsOnly.headers['content-encoding']).toBe('zstd');
+    expect(decompress(hdrsOnly.body, 'zstd').toString()).toBe(BIG_HTML);
+  });
+
+  it('degrades when writeHead carries a non-compressible type', async () => {
+    const rig = await startRig();
+    const res = await rig.request('/wh-sse', { 'Accept-Encoding': 'zstd' });
+    expect(res.status).toBe(200);
+    expect(String(res.headers['content-type'])).toContain('text/event-stream');
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe('data: a\n\ndata: b\n\n');
+  });
+
+  it('preserves the reason phrase committed through degrade', async () => {
+    const rig = await startRig();
+    const res = await rig.request('/wh-sse-reason', {
+      'Accept-Encoding': 'zstd',
+    });
+    expect(res.status).toBe(200);
+    expect(res.statusMessage).toBe('Streaming Not Started');
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe('data: b\n\n');
+  });
+
+  it('treats res.end(callback) as a callback, never body content', async () => {
+    const rig = await startRig();
+    endCbOnlyFired = false;
+    const res = await rig.request('/end-cb', { 'Accept-Encoding': 'zstd' });
+    expect(res.headers['content-encoding']).toBe('zstd');
+    // Regression: the callback used to be stringified into the compressed body.
+    expect(decompress(res.body, 'zstd').toString()).toBe(BIG_HTML);
+    expect(endCbOnlyFired).toBe(true);
+  });
+
+  it('fires res.write(chunk, callback) and buffers the encoded end chunk', async () => {
+    const rig = await startRig();
+    writeCbFired = false;
+    const res = await rig.request('/write-cb', { 'Accept-Encoding': 'zstd' });
+    expect(res.headers['content-encoding']).toBe('zstd');
+    expect(decompress(res.body, 'zstd').toString()).toBe(BIG_HTML);
+    expect(writeCbFired).toBe(true);
+  });
+
+  it('buffers ArrayBuffer and non-string chunks', async () => {
+    const rig = await startRig();
+    const res = await rig.request('/weird-chunks', {
+      'Accept-Encoding': 'zstd',
+    });
+    expect(res.headers['content-encoding']).toBe('zstd');
+    expect(decompress(res.body, 'zstd').toString()).toBe(
+      'a'.repeat(2000) + 'b'.repeat(2000) + '42',
+    );
+  });
+
+  it('degrades at end() when the final chunk crosses the cap', async () => {
+    const rig = await startRig({ maxBufferedBytes: 256 });
+    const res = await rig.request('/end-single-big', {
+      'Accept-Encoding': 'zstd',
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe(BIG_HTML);
+  });
+
+  it('destroys the response when an out-of-range status is committed', async () => {
+    const rig = await startRig();
+    // Node rejects the invalid status when the buffered commit finally writes
+    // the headers; the wrapper must destroy the response, not corrupt it.
+    await expect(
+      rig.request('/wh-bad-status', { 'Accept-Encoding': 'zstd' }),
+    ).rejects.toThrow();
+  });
+
+  it('destroys the response when an out-of-range status degrades', async () => {
+    const rig = await startRig();
+    await expect(
+      rig.request('/wh-bad-status-sse', { 'Accept-Encoding': 'zstd' }),
+    ).rejects.toThrow();
   });
 });

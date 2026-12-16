@@ -119,16 +119,13 @@ function toBuffer(chunk: unknown, encoding?: string): Buffer {
   return Buffer.from(String(chunk));
 }
 
-function headerToString(value: string | string[] | undefined): string {
-  if (value === undefined) {
-    return '';
-  }
+function headerToString(value: string | string[]): string {
   return Array.isArray(value) ? value.join(', ') : String(value);
 }
 
-function normalizeKeys(headers: Headers | undefined): Headers {
+function normalizeKeys(headers: Headers): Headers {
   const normalized: Headers = {};
-  for (const [key, value] of Object.entries(headers ?? {})) {
+  for (const [key, value] of Object.entries(headers)) {
     normalized[key.toLowerCase()] = value;
   }
   return normalized;
@@ -510,7 +507,10 @@ export function createBufferedCompressionHandler(
         return res;
       }
       ending = true;
-      if (chunk != null) {
+      // `chunk != null && typeof chunk !== 'function'`: res.end(callback) is
+      // the chunk-as-function form — the function was already extracted into
+      // `cb` above and must NOT be stringified into the body by toBuffer.
+      if (chunk != null && typeof chunk !== 'function') {
         const buf = toBuffer(
           chunk,
           typeof encoding === 'string' ? encoding : undefined,
