@@ -99,13 +99,19 @@ describe('e2e: published package (npm pack → install → wire)', () => {
 
   it('main and next subpaths import without fastify (regression: barrel stays peer-free)', () => {
     const run = runNode(`
-      import { precompressStaticAssets } from 'encfold';
+      import {
+        createStaticSidecarHandler,
+        precompressStaticAssets,
+      } from 'encfold';
       import {
         ENCFOLD_POSTBUILD_COMMAND,
         withEncfold,
       } from 'encfold/next';
       if (typeof precompressStaticAssets !== 'function') {
         throw new Error('missing main export');
+      }
+      if (typeof createStaticSidecarHandler !== 'function') {
+        throw new Error('missing sidecar handler export');
       }
       const config = withEncfold({ basePath: '/x' });
       if (config.compress !== false || config.basePath !== '/x') {
