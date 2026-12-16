@@ -15,6 +15,7 @@ import { nextEncfoldFastifyPlugin } from '../../src/next/fastify.js';
 interface HttpResult {
   status: number;
   contentEncoding: string | undefined;
+  contentType: string | undefined;
   vary: string | undefined;
   body: Buffer;
 }
@@ -60,6 +61,7 @@ describe('e2e: mini Next app (npm build + encfold postbuild) + Fastify', () => {
 
   async function getAsset(
     acceptEncoding: string | undefined,
+    urlPath: string = staticAssetUrl,
   ): Promise<HttpResult> {
     return await new Promise((resolve, reject) => {
       const headers: Record<string, string> = {};
@@ -70,7 +72,7 @@ describe('e2e: mini Next app (npm build + encfold postbuild) + Fastify', () => {
         {
           hostname: '127.0.0.1',
           port,
-          path: staticAssetUrl,
+          path: urlPath,
           method: 'GET',
           headers,
         },
@@ -81,6 +83,7 @@ describe('e2e: mini Next app (npm build + encfold postbuild) + Fastify', () => {
             resolve({
               status: res.statusCode ?? 0,
               contentEncoding: firstHeader(res.headers['content-encoding']),
+              contentType: firstHeader(res.headers['content-type']),
               vary: firstHeader(res.headers['vary']),
               body: Buffer.concat(chunks),
             });
@@ -157,5 +160,44 @@ describe('e2e: mini Next app (npm build + encfold postbuild) + Fastify', () => {
     expect(res.status).toBe(200);
     expect(res.contentEncoding).toBeUndefined();
     expect(res.body.equals(originalBytes)).toBe(true);
+  });
+
+  it('sets content-type and Vary on compressed responses', async () => {
+    const res = await getAsset('gzip');
+    expect(res.status).toBe(200);
+    expect(res.contentType).toBe('application/javascript; charset=utf-8');
+    expect(res.vary).toBe('Accept-Encoding');
+    expect(res.contentEncoding).toBe('gzip');
+  });
+
+  it('serves sidecars for cache-busted URLs (query strings are ignored)', async () => {
+    const br = await fs.readFile(`${staticChunkPath}.br`);
+    const res = await getAsset('br', `${staticAssetUrl}?v=123`);
+    expect(res.status).toBe(200);
+    expect(res.contentEncoding).toBe('br');
+    expect(res.body.equals(br)).toBe(true);
+  });
+
+  it('returns 404 for a missing asset under the static prefix', async () => {
+    const res = await getAsset(
+      'br',
+      `${miniNextBasePath}/_next/static/chunks/does-not-exist.js`,
+    );
+    expect(res.status).toBe(404);
+    expect(res.contentEncoding).toBeUndefined();
+  });
+
+  it('never serves files outside the static root (path traversal)', async () => {
+    const encoded = await getAsset(
+      'br',
+      `${miniNextBasePath}/_next/static/chunks/%2e%2e%2f%2e%2e%2fpackage.json`,
+    );
+    expect(encoded.status).toBe(404);
+
+    const raw = await getAsset(
+      'br',
+      `${miniNextBasePath}/_next/static/../../../package.json`,
+    );
+    expect(raw.status).toBe(404);
   });
 });

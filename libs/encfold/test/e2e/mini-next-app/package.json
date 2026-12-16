@@ -5,7 +5,7 @@
   "description": "Minimal Next app for encfold e2e (not part of the pnpm workspace).",
   "scripts": {
     "build": "next build",
-    "postbuild": "encfold postbuild --threshold 0"
+    "postbuild": "encfold postbuild"
   },
   "dependencies": {
     "next": "15.5.9",

@@ -9,7 +9,7 @@ const e2eDir = path.dirname(fileURLToPath(import.meta.url));
 
 export const miniNextAppDir = path.join(e2eDir, 'mini-next-app');
 
-const packageRoot = path.resolve(e2eDir, '../..');
+export const packageRoot = path.resolve(e2eDir, '../..');
 
 export const encfoldCliPath = path.join(packageRoot, 'dist/cli.js');
 
@@ -62,10 +62,25 @@ export async function ensureMiniNextDeps(): Promise<void> {
 }
 
 /**
+ * `tsc` emits `dist/cli.js` without the executable bit. npm's bin-linking sets
+ * it when the fixture installs, but rebuilding encfold afterwards drops it
+ * again — and `ensureMiniNextDeps` skips reinstalling when node_modules
+ * already exists. Restore the bit so the fixture's `postbuild` hook can exec
+ * the bin (POSIX; Windows uses `.cmd` shims and needs no bit).
+ */
+async function ensureCliExecutable(): Promise<void> {
+  if (process.platform === 'win32') {
+    return;
+  }
+  await fs.chmod(encfoldCliPath, 0o755);
+}
+
+/**
  * Run a real `next build` + npm `postbuild` (`encfold postbuild`) in mini-next-app.
  */
 export async function buildMiniNextApp(): Promise<void> {
   await ensureMiniNextDeps();
+  await ensureCliExecutable();
   await fs.rm(path.join(miniNextAppDir, '.next'), {
     recursive: true,
     force: true,
