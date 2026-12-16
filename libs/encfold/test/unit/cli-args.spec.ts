@@ -50,6 +50,22 @@ describe('parseArgv', () => {
   it('rejects unknown flags', () => {
     expect(() => parseArgv(['postbuild', '--nope'])).toThrow(/Unknown option/);
   });
+
+  it('rejects unexpected positional arguments', () => {
+    expect(() => parseArgv(['postbuild', 'stray'])).toThrow(
+      /Unexpected argument: stray/,
+    );
+  });
+
+  it('defaults to the precompress command with bare flags', () => {
+    const opts = parseArgv(['--dist-dir', '/tmp/out']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('precompress');
+    expect(opts.distDir).toBe(path.resolve('/tmp/out'));
+    expect(opts.failOnEmpty).toBe(false);
+  });
 });
 
 describe('parseArgv next-start', () => {
@@ -109,6 +125,18 @@ describe('parseArgv next-start', () => {
     );
     expect(() => parseArgv(['next-start', '--dir'])).toThrow(
       /Missing value for --dir/,
+    );
+    expect(() => parseArgv(['next-start', '--base-path'])).toThrow(
+      /Missing value for --base-path/,
+    );
+    expect(() => parseArgv(['next-start', '--hostname'])).toThrow(
+      /Missing value for --hostname/,
+    );
+    expect(() => parseArgv(['postbuild', '--dist-dir'])).toThrow(
+      /Missing value for --dist-dir/,
+    );
+    expect(() => parseArgv(['postbuild', '--threshold'])).toThrow(
+      /Missing value for --threshold/,
     );
   });
 
