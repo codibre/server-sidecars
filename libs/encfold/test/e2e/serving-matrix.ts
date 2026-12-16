@@ -50,12 +50,26 @@ export function runServingMatrix(
     expect(res.body.equals(sidecar)).toBe(true);
   });
 
-  it('serves zstd sidecar when Accept-Encoding: zstd', async () => {
-    const sidecar = await fs.readFile(`${getPaths().staticChunkPath}.zst`);
+  it('serves the zstd sidecar when it survived pruning (raw fallback otherwise)', async () => {
+    // Issue #6: build-time pruning drops .zst when it does not beat .gz.
+    // The fixture's largest chunk may or may not keep it — pin both states.
+    const zstPath = `${getPaths().staticChunkPath}.zst`;
+    const hasZst = await fs.stat(zstPath).then(
+      () => true,
+      () => false,
+    );
     const res = await request('zstd');
     expect(res.status).toBe(200);
-    expect(res.contentEncoding).toBe('zstd');
-    expect(res.body.equals(sidecar)).toBe(true);
+    if (hasZst) {
+      const sidecar = await fs.readFile(zstPath);
+      expect(res.contentEncoding).toBe('zstd');
+      expect(res.body.equals(sidecar)).toBe(true);
+    } else {
+      // Pruned: the resolver serves the original bytes rather than a
+      // worse-than-gzip encoding.
+      expect(res.contentEncoding).toBeUndefined();
+      expect(res.body.equals(getPaths().originalBytes)).toBe(true);
+    }
   });
 
   it('respects q-values (prefers br over gzip)', async () => {
@@ -74,15 +88,28 @@ export function runServingMatrix(
 
   it('picks first acceptable encoding in client list when q is equal', async () => {
     const br = await fs.readFile(`${getPaths().staticChunkPath}.br`);
-    const zstd = await fs.readFile(`${getPaths().staticChunkPath}.zst`);
 
     const allListed = await request('br, zstd, gzip');
     expect(allListed.contentEncoding).toBe('br');
     expect(allListed.body.equals(br)).toBe(true);
 
+    // 'zstd, gzip': the client's first choice wins when the sidecar exists;
+    // when pruning dropped .zst, negotiation skips to the gzip sidecar.
+    const zstPath = `${getPaths().staticChunkPath}.zst`;
+    const hasZst = await fs.stat(zstPath).then(
+      () => true,
+      () => false,
+    );
     const zstdBeforeGzip = await request('zstd, gzip');
-    expect(zstdBeforeGzip.contentEncoding).toBe('zstd');
-    expect(zstdBeforeGzip.body.equals(zstd)).toBe(true);
+    if (hasZst) {
+      const zstd = await fs.readFile(zstPath);
+      expect(zstdBeforeGzip.contentEncoding).toBe('zstd');
+      expect(zstdBeforeGzip.body.equals(zstd)).toBe(true);
+    } else {
+      const gz = await fs.readFile(`${getPaths().staticChunkPath}.gz`);
+      expect(zstdBeforeGzip.contentEncoding).toBe('gzip');
+      expect(zstdBeforeGzip.body.equals(gz)).toBe(true);
+    }
   });
 
   it('serves uncompressed original for identity (no Content-Encoding)', async () => {

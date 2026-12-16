@@ -31,7 +31,7 @@ const HTTP_STATUS_NOT_MODIFIED = 304;
 type ZlibWithZstd = typeof zlib & {
   zstdCompress?: (
     buf: Buffer,
-    options: { level?: number },
+    options: { params?: Record<number, number> },
     cb: (err: Error | null, compressed: Buffer) => void,
   ) => void;
 };
@@ -40,7 +40,7 @@ const zlibMaybe = zlib as ZlibWithZstd;
 const zstdCompressAsync = zlibMaybe.zstdCompress
   ? (promisify(zlibMaybe.zstdCompress) as (
       buf: Buffer,
-      options: { level?: number },
+      options: { params?: Record<number, number> },
     ) => Promise<Buffer>)
   : null;
 
@@ -149,7 +149,14 @@ async function compressBuffer(
       if (!zstdCompressAsync) {
         return null;
       }
-      return await zstdCompressAsync(contents, { level: levels.zstdLevel });
+      // Node's one-shot zstd API ignores a top-level `{ level }` (it silently
+      // compresses at the built-in default); the level must go through
+      // `params` + ZSTD_c_compressionLevel — same shape as the build side.
+      return await zstdCompressAsync(contents, {
+        params: {
+          [zlib.constants.ZSTD_c_compressionLevel]: levels.zstdLevel,
+        },
+      });
     default:
       return null;
   }

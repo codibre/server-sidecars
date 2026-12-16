@@ -35,6 +35,43 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+/**
+ * Issue #6 acceptance, on the real build output: with default pruning, no
+ * `.br`/`.zst` sidecar anywhere under `.next/static` may be as large as (or
+ * larger than) its `.gz` baseline.
+ */
+async function expectPruneInvariant(appDir: string): Promise<void> {
+  const staticRoot = path.join(appDir, '.next', 'static');
+  const offenders: string[] = [];
+
+  async function walk(dir: string): Promise<void> {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.gz')) {
+        continue;
+      }
+      const gzSize = (await fs.stat(full)).size;
+      const base = full.slice(0, -'.gz'.length);
+      for (const ext of ['.br', '.zst']) {
+        const otherSize = await fs.stat(base + ext).then(
+          (s) => s.size,
+          () => undefined,
+        );
+        if (otherSize !== undefined && otherSize >= gzSize) {
+          offenders.push(`${base}${ext}: ${otherSize} >= ${gzSize}`);
+        }
+      }
+    }
+  }
+
+  await walk(staticRoot);
+  expect(offenders).toEqual([]);
+}
+
 function httpGet(
   port: number,
   acceptEncoding: string | undefined,
@@ -146,9 +183,13 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
       originalBytes: await fs.readFile(chunk.absolutePath),
     };
 
-    for (const ext of ['.br', '.gz', '.zst']) {
-      await fs.access(`${paths.staticChunkPath}${ext}`);
-    }
+    // Default postbuild pruning (issue #6): gzip is the negotiation baseline
+    // and brotli wins on real JS chunks; zstd MAY be pruned when it does not
+    // beat gzip — so only .gz/.br are guaranteed on disk here. The serving
+    // matrix handles both zstd states.
+    await fs.access(`${paths.staticChunkPath}.gz`);
+    await fs.access(`${paths.staticChunkPath}.br`);
+    await expectPruneInvariant(miniNextAppDir);
   }, 600_000);
 
   describe('Fastify plugin wiring (encfold/next/fastify, in-process)', () => {

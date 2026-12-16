@@ -35,6 +35,23 @@ await precompressStaticAssets({
 });
 ```
 
+### Sidecar pruning (default) and compression levels
+
+`precompressStaticAssets` **prunes** brotli/zstd sidecars that are not smaller
+than the gzip sidecar (`pruneWorseThanGzip: true` — opt out with
+`pruneWorseThanGzip: false` or the CLI's `--no-prune`). The runtime negotiates
+by sidecar *existence*, so a `.br`/`.zst` worse than `.gz` would cost bytes on
+the wire for clients that prefer it; pruning keeps every emitted sidecar at or
+better than the gzip fallback. Gzip stays the baseline — written whenever it
+beats the flat file. When no gzip sidecar exists (gzip ≥ raw, or gzip not in
+`algorithms`), the other algorithms compare against the flat file only.
+
+Levels go through Node's documented APIs: brotli quality via `params` +
+`BROTLI_PARAM_QUALITY`, zstd level via `params` + `ZSTD_c_compressionLevel`.
+Node's one-shot zstd API **ignores** a top-level `{ level }` option, so
+`zstdLevel` only has an effect through `params` (as of this fix — previously
+it was silently dropped).
+
 Negotiation helpers (`negotiateEncodingOrder`, `pickPrecompressedVariant`, …),
 the framework-free serving handler `createStaticSidecarHandler` (plain
 `node:http` — see Runtime below), and the dynamic compression handler
@@ -48,6 +65,10 @@ exported from the same entry.
 | **`encfold postbuild`**                     | Right after **`next build`**, with cwd = app root (uses `./.next`, **exits 1** if nothing to compress) |
 | **`encfold precompress --dist-dir <path>`** | Any output tree with a `static/` folder (does not fail on empty)                                       |
 | **`encfold next-start`**                    | Run a Next.js app serving sidecars — transparent drop-in for `next start`                              |
+
+Both `postbuild` and `precompress` **prune** sidecars that are worse than the
+gzip baseline by default; `--no-prune` restores the old behavior of emitting
+every algorithm that beats the raw file. See [Sidecar pruning](#sidecar-pruning-default-and-compression-levels).
 
 ```bash
 next build && encfold postbuild
@@ -245,7 +266,9 @@ Behavior worth knowing:
 - **`Vary: Accept-Encoding`** is merged in when a body is compressed.
 - **Tuning differs from build time on purpose.** Per-request CPU favors lighter
   settings: brotli quality 4 (vs 11 at build — quality 11 has a heavy
-  per-request performance impact), threshold 1024.
+  per-request performance impact), threshold 1024. Levels are passed through
+  Node's documented `params` APIs (zstd included — a top-level `{ level }` is
+  silently ignored by Node's one-shot zstd API).
 
 ### Fastify flavor: use `@fastify/compress` alongside
 
