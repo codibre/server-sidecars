@@ -63,6 +63,16 @@ describe('parseArgv next-start', () => {
     expect(opts.basePath).toBeUndefined();
     expect(opts.port).toBeUndefined();
     expect(opts.hostname).toBeUndefined();
+    expect(opts.dynamicCompression).toBeUndefined();
+  });
+
+  it('parses --no-dynamic-compression as dynamicCompression: false', () => {
+    const opts = parseArgv(['next-start', '--no-dynamic-compression']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dynamicCompression).toBe(false);
   });
 
   it('parses --dir/--base-path/--port/--hostname', () => {
@@ -104,5 +114,9 @@ describe('parseArgv next-start', () => {
 
   it('documents next-start in the help text', () => {
     expect(cliHelpText()).toContain('encfold next-start');
+  });
+
+  it('documents --no-dynamic-compression in the help text', () => {
+    expect(cliHelpText()).toContain('--no-dynamic-compression');
   });
 });

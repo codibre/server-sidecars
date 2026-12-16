@@ -100,6 +100,7 @@ describe('e2e: published package (npm pack → install → wire)', () => {
   it('main and next subpaths import without fastify (regression: barrel stays peer-free)', () => {
     const run = runNode(`
       import {
+        createBufferedCompressionHandler,
         createStaticSidecarHandler,
         precompressStaticAssets,
       } from 'encfold';
@@ -112,6 +113,9 @@ describe('e2e: published package (npm pack → install → wire)', () => {
       }
       if (typeof createStaticSidecarHandler !== 'function') {
         throw new Error('missing sidecar handler export');
+      }
+      if (typeof createBufferedCompressionHandler !== 'function') {
+        throw new Error('missing dynamic compression handler export');
       }
       const config = withEncfold({ basePath: '/x' });
       if (config.compress !== false || config.basePath !== '/x') {

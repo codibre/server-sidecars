@@ -7,6 +7,7 @@ export interface HttpResult {
   contentEncoding: string | undefined;
   contentType: string | undefined;
   vary: string | undefined;
+  contentLength: string | undefined;
   body: Buffer;
 }
 

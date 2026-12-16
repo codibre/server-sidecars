@@ -3,7 +3,9 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
+import compress from '@fastify/compress';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -19,6 +21,7 @@ import {
   startNextWithSidecars,
   type RunningNextStart,
 } from '../../src/next/start-server.js';
+import { runDynamicMatrix, type DynamicPaths } from './dynamic-matrix.js';
 import {
   runServingMatrix,
   type HttpResult,
@@ -59,6 +62,7 @@ function httpGet(
             contentEncoding: firstHeader(res.headers['content-encoding']),
             contentType: firstHeader(res.headers['content-type']),
             vary: firstHeader(res.headers['vary']),
+            contentLength: firstHeader(res.headers['content-length']),
             body: Buffer.concat(chunks),
           });
         });
@@ -68,6 +72,12 @@ function httpGet(
     req.end();
   });
 }
+
+const dynamicPaths: DynamicPaths = {
+  bigJsonUrl: `${miniNextBasePath}/api/big`,
+  htmlUrl: `${miniNextBasePath}/html-big`,
+  sseUrl: `${miniNextBasePath}/api/stream`,
+};
 
 interface SpawnedServer {
   proc: ChildProcess;
@@ -167,6 +177,61 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
     );
   });
 
+  describe('Fastify flavor coexistence with @fastify/compress (README recommendation)', () => {
+    let app: ReturnType<typeof Fastify> | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      app = Fastify();
+      // README-recommended order: @fastify/compress for dynamic responses,
+      // encfold for static sidecars.
+      await app.register(compress, {});
+      await app.register(nextEncfoldFastifyPlugin, {
+        appDir: miniNextAppDir,
+        basePath: miniNextBasePath,
+      });
+      // Stand-in dynamic route: the in-process Fastify flavor mounts no Next
+      // handler, so this pins the coexistence contract (encfold's onRequest
+      // hijack vs @fastify/compress' onSend), not Next.js routing itself.
+      app.get('/api/dynamic-large', async () => ({
+        data: 'encfold-coexist-'.repeat(200),
+      }));
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      port = (app.server.address() as { port: number }).port;
+    });
+
+    afterAll(async () => {
+      await app?.close();
+    });
+
+    it('serves hijacked static sidecars byte-identical (no double compression)', async () => {
+      const sidecar = await fs.readFile(`${paths.staticChunkPath}.br`);
+      const res = await httpGet(port, 'br', paths.staticAssetUrl);
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBe('br');
+      // Byte-identical to the on-disk sidecar: @fastify/compress never saw
+      // the hijacked reply, so nothing re-encoded encfold's output.
+      expect(res.body.equals(sidecar)).toBe(true);
+    });
+
+    it('lets @fastify/compress compress dynamic routes (zstd, server preference)', async () => {
+      const res = await httpGet(port, 'gzip, br, zstd', '/api/dynamic-large');
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBe('zstd');
+      // Header values are case-insensitive; @fastify/compress emits lowercase.
+      expect((res.vary ?? '').toLowerCase()).toContain('accept-encoding');
+      const decoded = zlib.zstdDecompressSync(res.body).toString();
+      expect(decoded).toContain('encfold-coexist-');
+    });
+
+    it('leaves dynamic responses raw when the client sends no Accept-Encoding', async () => {
+      const res = await httpGet(port, undefined, '/api/dynamic-large');
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBeUndefined();
+      expect(res.body.toString()).toContain('encfold-coexist-');
+    });
+  });
+
   describe('app-owned server wiring (node:http handler, no Fastify)', () => {
     let proc: ChildProcess | undefined;
     let port = 0;
@@ -190,6 +255,15 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
       (acceptEncoding, urlPath) =>
         httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
       miniNextBasePath,
+    );
+
+    // Dynamic compression is wired into the fixture's server.mjs (the same
+    // createBufferedCompressionHandler + createStaticSidecarHandler pairing
+    // the README documents for custom servers).
+    runDynamicMatrix(
+      () => dynamicPaths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? dynamicPaths.bigJsonUrl),
     );
   });
 
@@ -217,6 +291,54 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
         httpGet(port, acceptEncoding, urlPath ?? paths.staticAssetUrl),
       miniNextBasePath,
     );
+
+    // next-start enables dynamic compression by default (parity with
+    // `next start`, which gzips dynamic responses).
+    runDynamicMatrix(
+      () => dynamicPaths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? dynamicPaths.bigJsonUrl),
+    );
+  });
+
+  describe('CLI wiring (--no-dynamic-compression)', () => {
+    let proc: ChildProcess | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      const spawned = await spawnServer(
+        process.execPath,
+        [
+          encfoldCliPath,
+          'next-start',
+          '--port',
+          '0',
+          '--no-dynamic-compression',
+        ],
+        miniNextAppDir,
+      );
+      proc = spawned.proc;
+      port = spawned.port;
+    }, 600_000);
+
+    afterAll(() => {
+      proc?.kill('SIGTERM');
+    });
+
+    it('serves dynamic routes uncompressed even when the client accepts zstd', async () => {
+      const res = await httpGet(port, 'zstd', dynamicPaths.bigJsonUrl);
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBeUndefined();
+      expect(res.body.toString()).toContain('encfold-e2e-');
+    });
+
+    it('still serves static sidecars (the flag only disables dynamic compression)', async () => {
+      const sidecar = await fs.readFile(`${paths.staticChunkPath}.br`);
+      const res = await httpGet(port, 'br', paths.staticAssetUrl);
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBe('br');
+      expect(res.body.equals(sidecar)).toBe(true);
+    });
   });
 
   describe('in-process module API (startNextWithSidecars)', () => {
@@ -275,6 +397,44 @@ describe('e2e: mini Next app static serving (npm build + encfold postbuild)', ()
       } finally {
         await fs.rm(tempDir, { recursive: true, force: true });
       }
+    });
+
+    // Dynamic compression is ON by default in startNextWithSidecars.
+    runDynamicMatrix(
+      () => dynamicPaths,
+      (acceptEncoding, urlPath) =>
+        httpGet(port, acceptEncoding, urlPath ?? dynamicPaths.bigJsonUrl),
+    );
+  });
+
+  describe('in-process module API (dynamicCompression: false)', () => {
+    let running: RunningNextStart | undefined;
+    let port = 0;
+
+    beforeAll(async () => {
+      running = await startNextWithSidecars({
+        appDir: miniNextAppDir,
+        port: 0,
+        hostname: '127.0.0.1',
+        dynamicCompression: false,
+      });
+      port = running.port;
+    }, 600_000);
+
+    afterAll(async () => {
+      await running?.close();
+    });
+
+    it('serves dynamic routes uncompressed but static sidecars normally', async () => {
+      const res = await httpGet(port, 'zstd, br', dynamicPaths.bigJsonUrl);
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBeUndefined();
+      expect(res.body.toString()).toContain('encfold-e2e-');
+
+      const sidecar = await fs.readFile(`${paths.staticChunkPath}.br`);
+      const asset = await httpGet(port, 'br', paths.staticAssetUrl);
+      expect(asset.contentEncoding).toBe('br');
+      expect(asset.body.equals(sidecar)).toBe(true);
     });
   });
 });
