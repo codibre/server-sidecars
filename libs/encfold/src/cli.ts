@@ -28,6 +28,7 @@ async function runNextStart(options: CliRunOptions): Promise<void> {
     basePath: options.basePath,
     port: options.port ?? Number(process.env.PORT ?? DEFAULT_PORT),
     hostname: options.hostname ?? process.env.HOSTNAME ?? '0.0.0.0',
+    dynamicCompression: options.dynamicCompression,
   });
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {

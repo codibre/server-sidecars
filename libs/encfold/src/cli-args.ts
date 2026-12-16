@@ -18,6 +18,11 @@ export interface CliRunOptions {
   port?: number;
   /** (next-start) hostname flag; default: $HOSTNAME or 0.0.0.0 (at runtime). */
   hostname?: string;
+  /**
+   * (next-start) dynamic response compression; default true. `false` when
+   * `--no-dynamic-compression` is passed.
+   */
+  dynamicCompression?: boolean;
 }
 
 const HELP = `encfold — precompress static assets to br/zstd/gz sidecars
@@ -36,6 +41,8 @@ Options:
   --base-path <path>  (next-start) Override basePath (default: read from .next build output)
   --port <n>          (next-start) Port (default: $PORT or 3000)
   --hostname <host>   (next-start) Hostname (default: $HOSTNAME or 0.0.0.0)
+  --no-dynamic-compression
+                      (next-start) Serve dynamic responses uncompressed
   -h, --help          Show this message
 
 Examples:
@@ -68,11 +75,16 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
   let basePath: string | undefined;
   let port: number | undefined;
   let hostname: string | undefined;
+  let dynamicCompression: boolean | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-h' || arg === '--help') {
       return 'help';
+    }
+    if (arg === '--no-dynamic-compression') {
+      dynamicCompression = false;
+      continue;
     }
     if (arg === '--allow-empty') {
       failOnEmpty = false;
@@ -169,6 +181,7 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
           ...(basePath !== undefined ? { basePath } : {}),
           ...(port !== undefined ? { port } : {}),
           ...(hostname !== undefined ? { hostname } : {}),
+          ...(dynamicCompression !== undefined ? { dynamicCompression } : {}),
         }
       : {}),
   };

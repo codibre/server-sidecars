@@ -10,6 +10,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { createStaticSidecarHandler } from '../sidecar-handler.js';
+import {
+  createBufferedCompressionHandler,
+  type BufferedCompressionOptions,
+} from '../dynamic-compression.js';
 import { resolveNextEncfoldPaths } from './paths.js';
 
 const HTTP_STATUS_INTERNAL_SERVER_ERROR = 500;
@@ -35,6 +39,14 @@ export interface NextStartOptions {
   basePath?: string;
   port: number;
   hostname: string;
+  /**
+   * Dynamic response compression (buffered MVP: compress the whole body at
+   * `res.end`, exact `Content-Length`). On by default — `next start` compresses
+   * too (gzip), and encfold offers zstd/brotli/gzip with the same negotiation
+   * policy as the static sidecar path. Pass `false` to disable, or an options
+   * object to tune algorithms/threshold/cap.
+   */
+  dynamicCompression?: boolean | BufferedCompressionOptions;
 }
 
 export interface RunningNextStart {
@@ -123,16 +135,35 @@ export async function startNextWithSidecars(
     staticUrlPrefix,
   });
 
+  // Dynamic compression wraps everything the sidecar handler passes through —
+  // static sidecars are committed with their own headers and never reach it,
+  // so there is no double-compression path.
+  const dynamicCompression = options.dynamicCompression;
+  const compressDynamic =
+    dynamicCompression === false
+      ? undefined
+      : createBufferedCompressionHandler(
+          typeof dynamicCompression === 'object' ? dynamicCompression : {},
+        );
+
+  const runNext = (req: IncomingMessage, res: ServerResponse): void => {
+    const handled = handle(req, res);
+    if (handled instanceof Promise) {
+      handled.catch((err: unknown) => {
+        console.error(err);
+        if (!res.headersSent) {
+          res.writeHead(HTTP_STATUS_INTERNAL_SERVER_ERROR).end();
+        }
+      });
+    }
+  };
+
   const server: Server = createServer((req, res) => {
     serveSidecars(req, res, () => {
-      const handled = handle(req, res);
-      if (handled instanceof Promise) {
-        handled.catch((err: unknown) => {
-          console.error(err);
-          if (!res.headersSent) {
-            res.writeHead(HTTP_STATUS_INTERNAL_SERVER_ERROR).end();
-          }
-        });
+      if (compressDynamic) {
+        compressDynamic(req, res, () => runNext(req, res));
+      } else {
+        runNext(req, res);
       }
     });
   });
