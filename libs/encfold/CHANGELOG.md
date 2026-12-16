@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/codibre/server-sidecars/compare/encfold%400.2.0...encfold%400.3.0) (2026-12-16)
+
+### Features
+
+* **encfold:** buffered dynamic compression handler (zstd/brotli/gzip) ([c801538](https://github.com/codibre/server-sidecars/commit/c80153876dfbb298a31a4719024685fe2c9df7f9))
+* **encfold:** dynamic compression in next-start, --no-dynamic-compression to opt out ([0136ac4](https://github.com/codibre/server-sidecars/commit/0136ac4183abd848e8846766e0e79f70987df80d))
+
+### Bug Fixes
+
+* **encfold:** honor zstd level via Node params + prune sidecars worse than gzip ([2b1b4a0](https://github.com/codibre/server-sidecars/commit/2b1b4a0b0a93384b3b16344bc1f494e2e6901d16)), references [#6](https://github.com/codibre/server-sidecars/issues/6)
+* **encfold:** treat res.end(callback) as a callback, never body content ([0b9641d](https://github.com/codibre/server-sidecars/commit/0b9641d5140b3ac246a34de35333c47565093ed6))
+
 ## [0.2.0](https://github.com/codibre/server-sidecars/compare/encfold%400.1.1...encfold%400.2.0) (2026-12-16)
 
 ### Features
