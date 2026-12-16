@@ -18,6 +18,11 @@ export interface CliRunOptions {
   port?: number;
   /** (next-start) hostname flag; default: $HOSTNAME or 0.0.0.0 (at runtime). */
   hostname?: string;
+  /**
+   * (next-start) dynamic response compression; default true. `false` when
+   * `--no-dynamic-compression` is passed.
+   */
+  dynamicCompression?: boolean;
 }
 
 const HELP = `encfold — precompress static assets to br/zstd/gz sidecars
@@ -32,10 +37,15 @@ Options:
   --dist-dir <path>   Build output containing static/ (default: .next for postbuild, .next for bare flags)
   --threshold <n>     Skip files smaller than n bytes (default: 1024)
   --allow-empty       Do not fail when no files match (postbuild fails by default)
+  --no-prune          Keep .br/.zst sidecars even when they are worse than .gz
+                      (default: prune them — the runtime serves the first
+                      accepted sidecar that exists, so a worse one costs bytes)
   --dir <path>        (next-start) Next.js app directory (default: cwd)
   --base-path <path>  (next-start) Override basePath (default: read from .next build output)
   --port <n>          (next-start) Port (default: $PORT or 3000)
   --hostname <host>   (next-start) Hostname (default: $HOSTNAME or 0.0.0.0)
+  --no-dynamic-compression
+                      (next-start) Serve dynamic responses uncompressed
   -h, --help          Show this message
 
 Examples:
@@ -64,18 +74,28 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
   let distDir: string | undefined;
   let failOnEmpty: boolean | undefined;
   let threshold: number | undefined;
+  let pruneWorseThanGzip: boolean | undefined;
   let dir: string | undefined;
   let basePath: string | undefined;
   let port: number | undefined;
   let hostname: string | undefined;
+  let dynamicCompression: boolean | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-h' || arg === '--help') {
       return 'help';
     }
+    if (arg === '--no-dynamic-compression') {
+      dynamicCompression = false;
+      continue;
+    }
     if (arg === '--allow-empty') {
       failOnEmpty = false;
+      continue;
+    }
+    if (arg === '--no-prune') {
+      pruneWorseThanGzip = false;
       continue;
     }
     if (arg === '--dist-dir' || arg === '--distDir') {
@@ -162,6 +182,7 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
     failOnEmpty: resolvedFailOnEmpty,
     precompress: {
       ...(threshold !== undefined ? { threshold } : {}),
+      ...(pruneWorseThanGzip !== undefined ? { pruneWorseThanGzip } : {}),
     },
     ...(command === 'next-start'
       ? {
@@ -169,6 +190,7 @@ export function parseArgv(argv: string[]): CliRunOptions | 'help' {
           ...(basePath !== undefined ? { basePath } : {}),
           ...(port !== undefined ? { port } : {}),
           ...(hostname !== undefined ? { hostname } : {}),
+          ...(dynamicCompression !== undefined ? { dynamicCompression } : {}),
         }
       : {}),
   };

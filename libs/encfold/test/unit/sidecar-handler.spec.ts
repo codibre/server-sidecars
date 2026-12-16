@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createSidecarResolver } from '../../src/sidecar-resolver.js';
 import { createStaticSidecarHandler } from '../../src/sidecar-handler.js';
 import { precompressStaticAssets } from '../../src/precompress-static-assets.js';
+import type { PrecompressOptions } from '../../src/types.js';
 
 const tempDirs: string[] = [];
 
@@ -40,7 +41,9 @@ interface TestRig {
  * Real `node:http` server: the handler owns `/assets/*`, everything else falls
  * through to a tiny fallback route that records passthroughs.
  */
-async function startRig(): Promise<TestRig> {
+async function startRig(
+  precompressOptions?: Omit<PrecompressOptions, 'distDir'>,
+): Promise<TestRig> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'encfold-handler-'));
   tempDirs.push(root);
   const staticRoot = path.join(root, 'static');
@@ -50,7 +53,11 @@ async function startRig(): Promise<TestRig> {
     'console.log("app");'.repeat(500),
   );
   await fs.writeFile(path.join(staticRoot, 'styles.css'), 'body{}'.repeat(200));
-  await precompressStaticAssets({ distDir: root, threshold: 0 });
+  await precompressStaticAssets({
+    distDir: root,
+    threshold: 0,
+    ...precompressOptions,
+  });
 
   const handler = createStaticSidecarHandler({
     staticRoot,
@@ -182,6 +189,40 @@ describe('createStaticSidecarHandler (node:http, no framework)', () => {
         'Accept-Encoding': '*',
       });
       expect(wildcard.contentEncoding).toBe('br');
+    } finally {
+      await rig.close();
+    }
+  });
+
+  it('serves gzip when brotli was pruned as worse than gzip (issue #6)', async () => {
+    // brotliQuality 0 makes .br worse than .gz on this fixture, so the
+    // default prune rule drops it while gzip (and zstd) survive.
+    const rig = await startRig({ brotliQuality: 0 });
+    try {
+      const base = path.join(rig.staticRoot, 'chunks/app.js');
+      const brExists = await fs.stat(`${base}.br`).then(
+        () => true,
+        () => false,
+      );
+      expect(brExists).toBe(false);
+
+      // A client accepting br AND gzip gets the gzip sidecar: negotiation
+      // skips the missing variant instead of serving a worse encoding.
+      const res = await rig.request('/assets/chunks/app.js', {
+        'Accept-Encoding': 'br, gzip',
+      });
+      expect(res.status).toBe(200);
+      expect(res.contentEncoding).toBe('gzip');
+      expect(res.body.equals(await fs.readFile(`${base}.gz`))).toBe(true);
+
+      // A br-only client falls back to the original bytes — graceful, not an
+      // error, and never the pruned (worse) encoding.
+      const brOnly = await rig.request('/assets/chunks/app.js', {
+        'Accept-Encoding': 'br',
+      });
+      expect(brOnly.status).toBe(200);
+      expect(brOnly.contentEncoding).toBeUndefined();
+      expect(brOnly.body.equals(await fs.readFile(base))).toBe(true);
     } finally {
       await rig.close();
     }

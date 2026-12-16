@@ -13,8 +13,9 @@ export interface NextConfigLike {
 
 /**
  * Merge recommended Next settings when you serve precompressed `/_next/static`
- * from a custom server (e.g. `nextEncfoldFastifyPlugin`) and compress dynamic
- * responses separately (e.g. `@fastify/compress`).
+ * from a custom server and handle dynamic compression yourself — either with
+ * encfold's `createBufferedCompressionHandler` (node:http flavor, mounted
+ * after the sidecar handler) or with `@fastify/compress` (Fastify flavor).
  *
  * Does **not** run precompression — chain `encfold postbuild` after `next build`.
  */

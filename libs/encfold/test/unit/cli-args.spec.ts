@@ -34,6 +34,27 @@ describe('parseArgv', () => {
     expect(opts.failOnEmpty).toBe(false);
   });
 
+  it('parses --no-prune as pruneWorseThanGzip: false', () => {
+    const opts = parseArgv(['postbuild', '--no-prune']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.precompress.pruneWorseThanGzip).toBe(false);
+  });
+
+  it('leaves pruneWorseThanGzip unset by default', () => {
+    const opts = parseArgv(['precompress', '--dist-dir', '/tmp/out']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    // Unset means "precompress decides" — the API default is true (prune).
+    expect(opts.precompress.pruneWorseThanGzip).toBeUndefined();
+  });
+
+  it('documents --no-prune in the help text', () => {
+    expect(cliHelpText()).toContain('--no-prune');
+  });
+
   it('returns help for --help', () => {
     expect(parseArgv(['--help'])).toBe('help');
     expect(parseArgv(['postbuild', '-h'])).toBe('help');
@@ -50,6 +71,22 @@ describe('parseArgv', () => {
   it('rejects unknown flags', () => {
     expect(() => parseArgv(['postbuild', '--nope'])).toThrow(/Unknown option/);
   });
+
+  it('rejects unexpected positional arguments', () => {
+    expect(() => parseArgv(['postbuild', 'stray'])).toThrow(
+      /Unexpected argument: stray/,
+    );
+  });
+
+  it('defaults to the precompress command with bare flags', () => {
+    const opts = parseArgv(['--dist-dir', '/tmp/out']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('precompress');
+    expect(opts.distDir).toBe(path.resolve('/tmp/out'));
+    expect(opts.failOnEmpty).toBe(false);
+  });
 });
 
 describe('parseArgv next-start', () => {
@@ -63,6 +100,16 @@ describe('parseArgv next-start', () => {
     expect(opts.basePath).toBeUndefined();
     expect(opts.port).toBeUndefined();
     expect(opts.hostname).toBeUndefined();
+    expect(opts.dynamicCompression).toBeUndefined();
+  });
+
+  it('parses --no-dynamic-compression as dynamicCompression: false', () => {
+    const opts = parseArgv(['next-start', '--no-dynamic-compression']);
+    if (opts === 'help') {
+      throw new Error('unexpected help');
+    }
+    expect(opts.command).toBe('next-start');
+    expect(opts.dynamicCompression).toBe(false);
   });
 
   it('parses --dir/--base-path/--port/--hostname', () => {
@@ -100,9 +147,25 @@ describe('parseArgv next-start', () => {
     expect(() => parseArgv(['next-start', '--dir'])).toThrow(
       /Missing value for --dir/,
     );
+    expect(() => parseArgv(['next-start', '--base-path'])).toThrow(
+      /Missing value for --base-path/,
+    );
+    expect(() => parseArgv(['next-start', '--hostname'])).toThrow(
+      /Missing value for --hostname/,
+    );
+    expect(() => parseArgv(['postbuild', '--dist-dir'])).toThrow(
+      /Missing value for --dist-dir/,
+    );
+    expect(() => parseArgv(['postbuild', '--threshold'])).toThrow(
+      /Missing value for --threshold/,
+    );
   });
 
   it('documents next-start in the help text', () => {
     expect(cliHelpText()).toContain('encfold next-start');
+  });
+
+  it('documents --no-dynamic-compression in the help text', () => {
+    expect(cliHelpText()).toContain('--no-dynamic-compression');
   });
 });

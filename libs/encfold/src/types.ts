@@ -11,6 +11,17 @@ export interface PrecompressOptions {
   brotliQuality?: number;
   zstdLevel?: number;
   concurrency?: number;
+  /**
+   * Prune brotli/zstd sidecars that are not smaller than the gzip sidecar
+   * (default **true**). The runtime negotiates by sidecar existence, so a
+   * `.br`/`.zst` worse than `.gz` would increase bytes on the wire for
+   * clients that prefer it. Gzip remains the baseline: written whenever it
+   * beats the flat file. When no gzip sidecar exists (gzip ≥ raw, or gzip
+   * not in `algorithms`), other algorithms compare against the flat file
+   * only. Set false (CLI: `--no-prune`) to emit every algorithm that beats
+   * the raw file.
+   */
+  pruneWorseThanGzip?: boolean;
 }
 
 export interface PrecompressResult {

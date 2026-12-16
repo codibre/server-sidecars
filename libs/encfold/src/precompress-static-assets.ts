@@ -25,19 +25,21 @@ const brotliCompressAsync = promisify(zlib.brotliCompress);
 type ZlibWithZstd = typeof zlib & {
   zstdCompress?: (
     buf: Buffer,
-    options: { level?: number },
+    options: { params?: Record<number, number> },
     cb: (err: Error | null, compressed: Buffer) => void,
   ) => void;
 };
 
 type ZstdCompressAsync = (
   buf: Buffer,
-  options: { level?: number },
+  options: { params?: Record<number, number> },
 ) => Promise<Buffer>;
 
 const zlibMaybe = zlib as ZlibWithZstd;
+// No cast needed: Node's ZstdOptions natively carries `params`, so the
+// promisified signature is already assignable to ZstdCompressAsync.
 const zstdCompressAsync: ZstdCompressAsync | null = zlibMaybe.zstdCompress
-  ? (promisify(zlibMaybe.zstdCompress) as ZstdCompressAsync)
+  ? promisify(zlibMaybe.zstdCompress)
   : null;
 
 export function isZstdSupported(): boolean {
@@ -97,8 +99,15 @@ async function compress(
       if (!zstdCompressAsync) {
         return null;
       }
+      // Node's one-shot zstd API ignores a top-level `{ level }` (it silently
+      // compresses at the built-in default); the compression level must go
+      // through `params` + ZSTD_c_compressionLevel, the documented API —
+      // same pattern as the brotli quality above.
       return await zstdCompressAsync(contents, {
-        level: options.zstdLevel ?? DEFAULT_ZSTD_LEVEL,
+        params: {
+          [zlib.constants.ZSTD_c_compressionLevel]:
+            options.zstdLevel ?? DEFAULT_ZSTD_LEVEL,
+        },
       });
     default:
       return null;
@@ -107,6 +116,14 @@ async function compress(
 
 /**
  * Walk `distDir/static` and write `.br`, `.gz`, and `.zst` sidecars next to compressible assets.
+ *
+ * By default (`pruneWorseThanGzip: true`) brotli/zstd sidecars are only
+ * written when they are **smaller than the gzip sidecar**: the runtime picks
+ * a sidecar by Accept-Encoding existence, so a `.br`/`.zst` that is worse
+ * than `.gz` would increase bytes on the wire for clients that prefer it.
+ * Gzip stays the baseline — written whenever it beats the flat file. When no
+ * gzip sidecar exists (gzip ≥ raw, or gzip not in `algorithms`), the other
+ * algorithms compare against the flat file only (pre-pruning behavior).
  */
 export async function precompressStaticAssets(
   options: PrecompressOptions,
@@ -114,6 +131,7 @@ export async function precompressStaticAssets(
   const staticRoot = path.join(options.distDir, 'static');
   const algorithms = options.algorithms ?? STATIC_SIDECAR_ORDER;
   const threshold = options.threshold ?? DEFAULT_PRECOMPRESS_THRESHOLD_BYTES;
+  const prune = options.pruneWorseThanGzip ?? true;
   const concurrency = Math.max(
     1,
     options.concurrency ?? DEFAULT_PRECOMPRESS_CONCURRENCY,
@@ -142,9 +160,33 @@ export async function precompressStaticAssets(
       }
 
       result.files++;
+      // Compute every sidecar up front: the prune rule needs the gzip
+      // baseline before it can decide whether brotli/zstd are worth writing.
+      const compressedByAlgorithm = new Map<CompressionAlgorithm, Buffer>();
       for (const algorithm of algorithms) {
         const compressed = await compress(algorithm, contents, options);
-        if (compressed === null || compressed.length >= contents.length) {
+        if (compressed !== null) {
+          compressedByAlgorithm.set(algorithm, compressed);
+        }
+      }
+      const gzipSidecar = compressedByAlgorithm.get('gzip');
+      const gzipBaseline =
+        gzipSidecar !== undefined && gzipSidecar.length < contents.length
+          ? gzipSidecar.length
+          : undefined;
+      for (const algorithm of algorithms) {
+        const compressed = compressedByAlgorithm.get(algorithm);
+        if (compressed === undefined || compressed.length >= contents.length) {
+          continue;
+        }
+        if (
+          prune &&
+          algorithm !== 'gzip' &&
+          gzipBaseline !== undefined &&
+          compressed.length >= gzipBaseline
+        ) {
+          // Worse than (or equal to) the gzip baseline: skip it so no
+          // client-preferred encoding costs more bytes than the fallback.
           continue;
         }
         await fs.writeFile(
